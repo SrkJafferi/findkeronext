@@ -41,6 +41,7 @@ import type { SessionUser } from "@/lib/auth";
 import { getCategoryAttributes } from "@/lib/attributes";
 import {
   REPORT_REASONS,
+  cityToSlug,
   formatRs,
   getCategory,
   timeAgo,
@@ -434,9 +435,19 @@ export function ListingDetailClient({
               Marketplace
             </Link>
             <span className="text-[#c5cad6]">/</span>
-            <span className="text-xs font-semibold text-[#6c7791]">{cat.shortName}</span>
+            <Link
+              href={`/search?category=${listing.category}`}
+              className="text-xs font-semibold text-[#6c7791] hover:text-[#0f8a5f] transition"
+            >
+              {cat.shortName}
+            </Link>
             <span className="text-[#c5cad6]">/</span>
-            <span className="text-xs font-semibold text-[#6c7791]">{listing.city}</span>
+            <Link
+              href={`/${cityToSlug(listing.city)}/${listing.category}`}
+              className="text-xs font-semibold text-[#6c7791] hover:text-[#0f8a5f] transition"
+            >
+              {listing.city}
+            </Link>
           </div>
 
           <div className="flex items-center gap-2 relative">
@@ -471,7 +482,7 @@ export function ListingDetailClient({
                   <div className="absolute right-0 mt-2 w-48 bg-white border border-[#e6e8ee] rounded-2xl shadow-xl p-1.5 z-30">
                     <a
                       href={`https://wa.me/?text=${encodeURIComponent(
-                        `${listing.title} — ${shareUrl}`
+                        `${listing.title} - ${shareUrl}`
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1006,7 +1017,7 @@ export function ListingDetailClient({
                       Member
                     </span>
                     <span className="block mt-0.5 text-sm font-extrabold text-[#0f1d36]">
-                      {memberYear ?? "—"}
+                      {memberYear ?? "-"}
                     </span>
                   </div>
                 </div>
@@ -1229,9 +1240,22 @@ export function ListingDetailClient({
         {/* Related Listings */}
         {related.length > 0 && (
           <section className="mt-14">
-            <h2 className="font-display text-2xl font-extrabold text-[#0f1d36] mb-5">
-              More in {cat.name}
-            </h2>
+            <div className="flex flex-wrap items-end justify-between gap-2 mb-5">
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0f8a5f]">
+                  Recommended
+                </span>
+                <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
+                  Similar listings near you
+                </h2>
+              </div>
+              <Link
+                href={`/${cityToSlug(listing.city)}/${listing.category}`}
+                className="text-xs font-bold text-[#0f8a5f] hover:underline"
+              >
+                View all {cat.name} in {listing.city} →
+              </Link>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {related.map((item) => (
                 <ListingCard

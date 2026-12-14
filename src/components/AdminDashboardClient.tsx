@@ -1192,7 +1192,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                               </small>
                             </td>
                             <td className="py-3.5 px-4 text-xs text-[#3b4863] font-medium">
-                              {l.sellerEmail || "—"}
+                              {l.sellerEmail || "-"}
                             </td>
                             <td className="py-3.5 px-4 text-xs font-semibold">
                               {getCategory(l.category).shortName}

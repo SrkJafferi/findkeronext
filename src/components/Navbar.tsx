@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { LayoutDashboard, LogOut, Menu, Plus, ShieldCheck, User, X } from "lucide-react";
+import { LayoutDashboard, LogOut, Menu, Plus, Search, ShieldCheck, User, X } from "lucide-react";
 import { FindKeroLogo } from "@/components/FindKeroLogo";
 import type { SessionUser } from "@/lib/auth";
 
@@ -14,7 +14,15 @@ interface NavbarProps {
 
 export function Navbar({ user, transparent = false }: NavbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const router = useRouter();
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+    setMenuOpen(false);
+  }
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -33,7 +41,7 @@ export function Navbar({ user, transparent = false }: NavbarProps) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-[72px] flex items-center gap-6">
         <FindKeroLogo variant="dark" />
 
-        <nav className="hidden md:flex items-center gap-1 mr-auto">
+        <nav className="hidden lg:flex items-center gap-1">
           <Link
             href="/#explore"
             className="text-white/80 hover:text-white hover:bg-white/10 px-3 py-2 rounded-xl text-sm font-medium transition"
@@ -66,7 +74,31 @@ export function Navbar({ user, transparent = false }: NavbarProps) {
           </Link>
         </nav>
 
-        <div className="hidden md:flex items-center gap-2.5 ml-auto">
+        {!transparent && (
+          <form
+            onSubmit={handleSearchSubmit}
+            role="search"
+            className="hidden md:flex items-center relative flex-1 max-w-[280px] lg:max-w-xs ml-auto"
+          >
+            <Search className="w-4 h-4 text-white/55 absolute left-3 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search listings…"
+              aria-label="Search marketplace"
+              className="w-full bg-white/10 border border-white/15 text-white placeholder:text-white/50 rounded-xl pl-9 pr-16 py-2 text-sm outline-none focus:bg-white/15 focus:border-[#3fd69a]/60 transition"
+            />
+            <button
+              type="submit"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-lg bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-xs font-bold transition cursor-pointer"
+            >
+              Search
+            </button>
+          </form>
+        )}
+
+        <div className="hidden md:flex items-center gap-2.5">
           {user ? (
             <>
               {user.role === "admin" && (
@@ -143,6 +175,25 @@ export function Navbar({ user, transparent = false }: NavbarProps) {
 
       {menuOpen && (
         <div className="md:hidden bg-[#0b1a33] border-t border-white/10 px-4 py-4 space-y-2">
+          {!transparent && (
+            <form onSubmit={handleSearchSubmit} role="search" className="relative mb-3">
+              <Search className="w-4 h-4 text-white/55 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search listings…"
+                aria-label="Search marketplace"
+                className="w-full bg-white/10 border border-white/15 text-white placeholder:text-white/50 rounded-xl pl-9 pr-20 py-2.5 text-sm outline-none focus:bg-white/15 focus:border-[#3fd69a]/60"
+              />
+              <button
+                type="submit"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-lg bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-xs font-bold cursor-pointer"
+              >
+                Search
+              </button>
+            </form>
+          )}
           <Link
             href="/#explore"
             onClick={() => setMenuOpen(false)}

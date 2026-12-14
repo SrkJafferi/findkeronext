@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Check, Crown, Heart, Images, Lock, MapPin, Play, Sparkles, Star } from "lucide-react";
+import { Check, Crown, Heart, Images, Lock, MapPin, Play, Sparkles, Star, Store } from "lucide-react";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { formatRs, getCategory } from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
@@ -120,6 +120,11 @@ export function ListingCard({ listing, isSaved, onToggleSave }: ListingCardProps
             {listing.area ? `${listing.area}, ` : ""}
             {listing.city}
           </span>
+        </p>
+
+        <p className="text-[11px] font-semibold text-[#3b4863] flex items-center gap-1 truncate">
+          <Store className="w-3 h-3 shrink-0 text-[#0f8a5f]" />
+          <span className="truncate">{listing.sellerBusinessName || listing.sellerName}</span>
         </p>
 
         <div className="mt-auto pt-3 border-t border-[#e6e8ee] flex items-center justify-between gap-2">

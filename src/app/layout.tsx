@@ -15,7 +15,7 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "FindKero — Pakistan's Modern Marketplace | Buy, Sell & Connect",
+  title: "FindKero - Pakistan's Modern Marketplace | Buy, Sell & Connect",
   description:
     "Discover verified products, mobiles, cars, property, electronics, home services, and local shops across Pakistan. Connect directly with sellers on FindKero.",
   icons: {

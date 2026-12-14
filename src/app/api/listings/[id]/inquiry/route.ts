@@ -135,7 +135,7 @@ export async function POST(
 
       void sendEmail({
         to: seller.email,
-        subject: `${type === "offer" ? "New Offer" : "New Inquiry"}: ${listing.title} — FindKero`,
+        subject: `${type === "offer" ? "New Offer" : "New Inquiry"}: ${listing.title} - FindKero`,
         html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f1d36">
           <div style="background:#0b1a33;color:#ffffff;padding:18px 22px;border-radius:14px 14px 0 0">
             <span style="font-size:18px;font-weight:800">Find<span style="color:#3fd69a">Kero</span></span>

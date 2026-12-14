@@ -167,6 +167,19 @@ export const REPORT_REASONS = [
   "Other",
 ];
 
+export function cityToSlug(city: string): string {
+  return city.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+export function getCityBySlug(slug: string): { name: string; gradient: [string, string]; image: string } | null {
+  const normalized = slug.trim().toLowerCase();
+  return CITIES.find((c) => cityToSlug(c.name) === normalized) ?? null;
+}
+
+export function isValidCategoryId(id: string): boolean {
+  return CATEGORIES.some((c) => c.id === id);
+}
+
 export function getCategory(id: string): CategoryInfo {
   return CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[0];
 }

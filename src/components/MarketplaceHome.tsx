@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -54,6 +54,45 @@ const TIER_RANK: Record<PackageTier, number> = {
   basic: 1,
 };
 
+const HOW_STEPS = [
+  {
+    icon: Search,
+    title: "Search & Compare",
+    subtitle: "Browse listings by city, category, price and verified badge.",
+    tile: "bg-[#ede9fe] text-[#6d28d9]",
+    glow: "bg-[#c4b5fd]",
+    bar: "bg-gradient-to-r from-[#8b5cf6] to-[#c4b5fd]",
+    stepText: "text-[#6d28d9]",
+  },
+  {
+    icon: Lock,
+    title: "Sign In & Reveal Number",
+    subtitle: "Seller numbers stay protected from spam bots until buyers sign in.",
+    tile: "bg-[#dcfce7] text-[#15803d]",
+    glow: "bg-[#86efac]",
+    bar: "bg-gradient-to-r from-[#22c55e] to-[#86efac]",
+    stepText: "text-[#15803d]",
+  },
+  {
+    icon: PhoneCall,
+    title: "Connect Directly",
+    subtitle: "Call or WhatsApp the seller instantly with zero commission.",
+    tile: "bg-[#dbeafe] text-[#1d4ed8]",
+    glow: "bg-[#93c5fd]",
+    bar: "bg-gradient-to-r from-[#3b82f6] to-[#93c5fd]",
+    stepText: "text-[#1d4ed8]",
+  },
+  {
+    icon: Sparkles,
+    title: "Post Your Ad in Seconds",
+    subtitle: "Simple and always free. Reach ready buyers across Pakistan.",
+    tile: "bg-[#fef3c7] text-[#b45309]",
+    glow: "bg-[#fcd34d]",
+    bar: "bg-gradient-to-r from-[#f59e0b] to-[#fcd34d]",
+    stepText: "text-[#b45309]",
+  },
+];
+
 export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHomeProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -76,6 +115,8 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
   const [savedIds, setSavedIds] = useState<Set<string>>(
     () => new Set(initialListings.filter((l) => l.isSaved).map((l) => l.id))
   );
+  const howRef = useRef<HTMLElement | null>(null);
+  const [howInView, setHowInView] = useState(false);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -83,6 +124,22 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       setToast((prev) => (prev === msg ? null : prev));
     }, 3000);
   }
+
+  useEffect(() => {
+    const node = howRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setHowInView(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.15, rootMargin: "0px 0px -40px 0px" }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   async function handleToggleSave(listingId: string) {
     if (!user) {
@@ -471,7 +528,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       {/* PREMIUM SPOTLIGHT AUTO-PLAY CAROUSEL */}
       {spotlightListings.length > 0 && (
         <section
-          className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16"
+          className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20"
           onMouseEnter={() => setCarouselPaused(true)}
           onMouseLeave={() => setCarouselPaused(false)}
         >
@@ -569,7 +626,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       )}
 
       {/* CATEGORIES */}
-      <section id="categories" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section id="categories" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-[#0f8a5f] mb-1.5">
@@ -597,24 +654,26 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
                   setLimit(16);
                   jumpToExplore();
                 }}
-                className={`text-left rounded-2xl p-4 border transition-all cursor-pointer flex flex-col gap-3 ${
+                className={`text-center rounded-2xl p-4 sm:p-5 border transition-all cursor-pointer flex flex-col items-center gap-3 ${
                   active
                     ? "border-[#0f8a5f] bg-[#e8f6ef] shadow-sm"
                     : "bg-white border-[#e6e8ee] hover:border-transparent hover:shadow-[0_12px_32px_-18px_rgba(15,29,54,0.28)] hover:-translate-y-0.5"
                 }`}
               >
                 <span
-                  className="w-11 h-11 rounded-xl grid place-items-center"
+                  className="w-14 h-14 rounded-2xl grid place-items-center mx-auto shrink-0"
                   style={{
                     backgroundColor: `${cat.gradient[0]}1a`,
                     color: cat.gradient[1],
                   }}
                 >
-                  <CategoryIcon category={cat.id} className="w-5 h-5" />
+                  <CategoryIcon category={cat.id} className="w-7 h-7" />
                 </span>
-                <div>
-                  <b className="block text-sm font-bold text-[#0f1d36]">{cat.shortName}</b>
-                  <span className="text-xs text-[#6c7791]">
+                <div className="text-center w-full">
+                  <b className="block text-sm font-bold text-[#0f1d36] text-center leading-snug">
+                    {cat.shortName}
+                  </b>
+                  <span className="block text-xs text-[#6c7791] text-center mt-0.5">
                     {count} {count === 1 ? "listing" : "listings"}
                   </span>
                 </div>
@@ -625,7 +684,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       </section>
 
       {/* EXPLORE MARKETPLACE */}
-      <section id="explore" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section id="explore" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-[#0f8a5f] mb-1.5">
@@ -839,7 +898,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       </section>
 
       {/* BROWSE BY CITY */}
-      <section id="cities" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section id="cities" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-[#0f8a5f] mb-1.5">
@@ -890,7 +949,11 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       </section>
 
       {/* HOW IT WORKS */}
-      <section id="how" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section
+        id="how"
+        ref={howRef}
+        className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20"
+      >
         <div className="mb-7">
           <p className="text-xs font-bold uppercase tracking-widest text-[#0f8a5f] mb-1.5">
             How it works
@@ -900,50 +963,59 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
           </h2>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-5">
-          <div className="bg-white border border-[#e6e8ee] rounded-2xl p-7 relative">
-            <span className="font-display text-5xl font-extrabold text-[#eef0f4] absolute top-5 right-6">
-              01
-            </span>
-            <span className="w-12 h-12 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center mb-5">
-              <Search className="w-5 h-5" />
-            </span>
-            <h3 className="font-bold text-lg text-[#0f1d36] mb-1.5">Search &amp; Compare</h3>
-            <p className="text-sm text-[#3b4863] leading-relaxed">
-              Browse products and services across Pakistan by city, category, price, and verified badge.
-            </p>
-          </div>
+        <div className="relative">
+          <div className="pointer-events-none absolute -top-10 right-8 w-56 h-56 rounded-full bg-[#e0e7ff] blur-3xl opacity-70 animate-bob" />
+          <div className="pointer-events-none absolute -bottom-12 left-8 w-56 h-56 rounded-full bg-[#d1fae5] blur-3xl opacity-70 animate-bob-delay-2" />
 
-          <div className="bg-white border border-[#e6e8ee] rounded-2xl p-7 relative">
-            <span className="font-display text-5xl font-extrabold text-[#eef0f4] absolute top-5 right-6">
-              02
-            </span>
-            <span className="w-12 h-12 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center mb-5">
-              <Lock className="w-5 h-5" />
-            </span>
-            <h3 className="font-bold text-lg text-[#0f1d36] mb-1.5">Sign In &amp; Reveal Number</h3>
-            <p className="text-sm text-[#3b4863] leading-relaxed">
-              Seller phone numbers stay protected from spam bots. Buyers sign in with one click to reveal the number.
-            </p>
-          </div>
-
-          <div className="bg-white border border-[#e6e8ee] rounded-2xl p-7 relative">
-            <span className="font-display text-5xl font-extrabold text-[#eef0f4] absolute top-5 right-6">
-              03
-            </span>
-            <span className="w-12 h-12 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center mb-5">
-              <PhoneCall className="w-5 h-5" />
-            </span>
-            <h3 className="font-bold text-lg text-[#0f1d36] mb-1.5">Connect Directly</h3>
-            <p className="text-sm text-[#3b4863] leading-relaxed">
-              Call or WhatsApp the seller immediately to inspect and buy — zero commission or middlemen.
-            </p>
+          <div className="relative grid sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            {HOW_STEPS.map((step, idx) => {
+              const Icon = step.icon;
+              return (
+                <div
+                  key={step.title}
+                  className={`h-full transition-all duration-500 ease-out ${
+                    howInView ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"
+                  }`}
+                  style={{ transitionDelay: howInView ? `${idx * 90}ms` : "0ms" }}
+                >
+                  <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#e6e8ee] bg-white p-5 sm:p-6 transition-all duration-300 ease-out hover:-translate-y-1.5 hover:border-transparent hover:shadow-[0_22px_48px_-22px_rgba(15,29,54,0.35)]">
+                    <span
+                      className={`pointer-events-none absolute -top-14 -right-14 w-36 h-36 rounded-full blur-3xl opacity-0 transition-opacity duration-500 group-hover:opacity-70 ${step.glow}`}
+                    />
+                    <span
+                      className={`pointer-events-none absolute left-0 top-0 h-1 w-full origin-left scale-x-0 transition-transform duration-500 ease-out group-hover:scale-x-100 ${step.bar}`}
+                    />
+                    <div className="relative flex items-start gap-4">
+                      <span
+                        className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-sm transition-transform duration-300 ease-out group-hover:-rotate-6 group-hover:scale-110 ${step.tile}`}
+                      >
+                        <Icon className="w-6 h-6 transition-transform duration-300 group-hover:rotate-6" />
+                      </span>
+                      <div className="min-w-0">
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest ${step.stepText}`}
+                        >
+                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                          Step 0{idx + 1}
+                        </span>
+                        <h3 className="mt-1.5 font-bold text-base leading-snug text-[#4c1d95]">
+                          {step.title}
+                        </h3>
+                        <p className="mt-1 text-sm leading-relaxed text-[#6c7791]">
+                          {step.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
       {/* SELLER PACKAGES */}
-      <section id="packages" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section id="packages" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="bg-[#0b1a33] text-white rounded-3xl p-7 sm:p-12 relative overflow-hidden">
           <div className="absolute -top-32 -right-32 w-[460px] h-[460px] rounded-full bg-[#0f8a5f] blur-[95px] opacity-35 pointer-events-none" />
           <div className="relative grid lg:grid-cols-[0.9fr_1.45fr] gap-10 items-start">
@@ -1046,7 +1118,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       </section>
 
       {/* FAQ (3 left + 3 right) */}
-      <section id="faq" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section id="faq" className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="mb-8">
           <p className="text-xs font-bold uppercase tracking-widest text-[#0f8a5f] mb-1.5">
             Help Center
@@ -1103,7 +1175,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
               </summary>
               <p className="text-sm text-[#3b4863] mt-3 leading-relaxed">
                 We cover Pakistan&apos;s major cities including Karachi, Lahore, Islamabad,
-                Rawalpindi, Faisalabad, Multan, Peshawar, and Hyderabad — and we&apos;re adding more
+                Rawalpindi, Faisalabad, Multan, Peshawar, and Hyderabad, and we&apos;re adding more
                 every month.
               </p>
             </details>
@@ -1136,7 +1208,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
       </section>
 
       {/* FULL-WIDTH NEWSLETTER / DEALS BANNER ABOVE FOOTER */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-16 scroll-mt-20">
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0b1a33] via-[#0e4640] to-[#0a6b49] text-white p-8 sm:p-12 shadow-[0_24px_60px_-28px_rgba(11,26,51,0.55)]">
           <div className="hero-grid-bg absolute inset-0 opacity-30 pointer-events-none" />
           <div className="relative grid lg:grid-cols-[1.2fr_1fr] gap-8 items-center">
@@ -1211,7 +1283,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
               <FindKeroLogo variant="dark" />
               <p className="mt-4 max-w-xs text-white/65 leading-relaxed">
                 Pakistan&apos;s modern marketplace to discover products, shops, vehicles, property,
-                and services — and connect directly with verified sellers.
+                and services, and connect directly with verified sellers.
               </p>
             </div>
             <div>

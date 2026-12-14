@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { dbQuery } from "@/lib/db";
-import { parseAttributesJson } from "@/lib/attributes";
+import { getCategoryAttributes, parseAttributesJson } from "@/lib/attributes";
 import { maskPhone, type PackageTier } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
 
@@ -127,12 +127,13 @@ export interface ListingFilters {
   sort?: "recommended" | "newest" | "price_asc" | "price_desc" | "rating";
   savedOnly?: boolean;
   limit?: number;
+  attributeFilters?: Record<string, string>;
 }
 
-export async function queryApprovedListings(
+function buildListingWhere(
   filters: ListingFilters,
   user: SessionUser | null
-): Promise<PublicListing[]> {
+): { where: string; params: unknown[] } | null {
   const where: string[] = ["l.status = 'approved'"];
   const params: unknown[] = [];
 
@@ -171,29 +172,66 @@ export async function queryApprovedListings(
     const tokens = filters.q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const token of tokens) {
       where.push(
-        "(l.title LIKE ? OR l.description LIKE ? OR l.area LIKE ? OR l.city LIKE ? OR l.category LIKE ?)"
+        "(l.title LIKE ? OR l.description LIKE ? OR l.area LIKE ? OR l.city LIKE ? OR l.category LIKE ? OR u.business_name LIKE ? OR u.name LIKE ? OR l.attributes_json LIKE ?)"
       );
       const pattern = `%${token}%`;
-      params.push(pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+    }
+  }
+  if (filters.attributeFilters && filters.category) {
+    for (const def of getCategoryAttributes(filters.category)) {
+      const raw = filters.attributeFilters[def.key];
+      if (!raw) continue;
+      const value = raw.trim().slice(0, 180);
+      if (!value) continue;
+      if (def.options && !def.options.includes(value)) continue;
+      where.push(`JSON_UNQUOTE(JSON_EXTRACT(l.attributes_json, '$.${def.key}')) = ?`);
+      params.push(value);
     }
   }
   if (filters.savedOnly) {
-    if (!user) return [];
+    if (!user) return null;
     where.push("sv.user_id IS NOT NULL");
   }
 
-  let orderBy =
-    "CASE l.package_tier WHEN 'premium' THEN 3 WHEN 'featured' THEN 2 ELSE 1 END DESC, l.verified DESC, l.created_at DESC";
-  if (filters.sort === "newest") {
-    orderBy = "l.created_at DESC";
-  } else if (filters.sort === "price_asc") {
-    orderBy = "CASE WHEN l.price IS NULL THEN 1 ELSE 0 END ASC, l.price ASC";
-  } else if (filters.sort === "price_desc") {
-    orderBy = "CASE WHEN l.price IS NULL THEN 1 ELSE 0 END ASC, l.price DESC";
-  } else if (filters.sort === "rating") {
-    orderBy = "l.rating DESC, l.reviews_count DESC";
-  }
+  return { where: where.join(" AND "), params };
+}
 
+function buildListingOrderBy(
+  sort: ListingFilters["sort"],
+  q?: string
+): { sql: string; params: unknown[] } {
+  const base =
+    "CASE l.package_tier WHEN 'premium' THEN 3 WHEN 'featured' THEN 2 ELSE 1 END DESC, l.verified DESC, l.created_at DESC";
+  if (sort === "newest") {
+    return { sql: "l.created_at DESC", params: [] };
+  }
+  if (sort === "price_asc") {
+    return { sql: "CASE WHEN l.price IS NULL THEN 1 ELSE 0 END ASC, l.price ASC", params: [] };
+  }
+  if (sort === "price_desc") {
+    return { sql: "CASE WHEN l.price IS NULL THEN 1 ELSE 0 END ASC, l.price DESC", params: [] };
+  }
+  if (sort === "rating") {
+    return { sql: "l.rating DESC, l.reviews_count DESC", params: [] };
+  }
+  const firstToken = q ? q.trim().split(/\s+/).filter(Boolean)[0] : undefined;
+  if (firstToken) {
+    return {
+      sql: `(CASE WHEN l.title LIKE ? THEN 0 ELSE 1 END) ASC, ${base}`,
+      params: [`%${firstToken}%`],
+    };
+  }
+  return { sql: base, params: [] };
+}
+
+export async function queryApprovedListings(
+  filters: ListingFilters,
+  user: SessionUser | null
+): Promise<PublicListing[]> {
+  const built = buildListingWhere(filters, user);
+  if (!built) return [];
+  const order = buildListingOrderBy(filters.sort, filters.q);
   const limit = Math.min(Math.max(filters.limit ?? 100, 1), 200);
   const viewerId = user?.id ?? "__guest__";
 
@@ -207,14 +245,73 @@ export async function queryApprovedListings(
      JOIN users u ON u.id = l.seller_id
      LEFT JOIN saved_listings sv ON sv.listing_id = l.id AND sv.user_id = ?
      LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
-     WHERE ${where.join(" AND ")}
-     ORDER BY ${orderBy}
+     WHERE ${built.where}
+     ORDER BY ${order.sql}
      LIMIT ?`,
-    [viewerId, viewerId, ...params, limit]
+    [viewerId, viewerId, ...built.params, ...order.params, limit]
   );
 
   // Public browse lists NEVER expose seller phone directly; buyer reveals on listing detail.
   return rows.map((row) => serializeListing(row, false));
+}
+
+export interface ListingPageResult {
+  items: PublicListing[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export async function queryApprovedListingsPage(
+  filters: ListingFilters,
+  user: SessionUser | null,
+  page = 1,
+  pageSize = 12
+): Promise<ListingPageResult> {
+  const safePage = Math.max(1, Math.floor(Number(page) || 1));
+  const safeSize = Math.min(48, Math.max(1, Math.floor(Number(pageSize) || 12)));
+  const built = buildListingWhere(filters, user);
+  if (!built) {
+    return { items: [], total: 0, page: safePage, pageSize: safeSize, totalPages: 0 };
+  }
+
+  const viewerId = user?.id ?? "__guest__";
+  const fromWhere = `FROM listings l
+     JOIN users u ON u.id = l.seller_id
+     LEFT JOIN saved_listings sv ON sv.listing_id = l.id AND sv.user_id = ?
+     LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
+     WHERE ${built.where}`;
+  const baseParams = [viewerId, viewerId, ...built.params];
+
+  const countRows = await dbQuery<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total ${fromWhere}`,
+    baseParams
+  );
+  const total = Number(countRows[0]?.total ?? 0);
+  const totalPages = total === 0 ? 0 : Math.ceil(total / safeSize);
+  const order = buildListingOrderBy(filters.sort, filters.q);
+  const offset = (safePage - 1) * safeSize;
+
+  const rows = await dbQuery<ListingRow[]>(
+    `SELECT l.*,
+            u.name AS seller_name,
+            u.business_name AS seller_business_name,
+            CASE WHEN sv.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_saved,
+            CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS is_revealed
+     ${fromWhere}
+     ORDER BY ${order.sql}
+     LIMIT ? OFFSET ?`,
+    [...baseParams, ...order.params, safeSize, offset]
+  );
+
+  return {
+    items: rows.map((row) => serializeListing(row, false)),
+    total,
+    page: safePage,
+    pageSize: safeSize,
+    totalPages,
+  };
 }
 
 export async function queryListingById(

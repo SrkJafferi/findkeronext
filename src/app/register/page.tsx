@@ -245,7 +245,7 @@ function RegisterForm() {
                 >
                   {(["basic", "featured", "premium"] as PackageTier[]).map((t) => (
                     <option key={t} value={t}>
-                      {PACKAGES[t].name} — {PACKAGES[t].priceLabel}{" "}
+                      {PACKAGES[t].name} - {PACKAGES[t].priceLabel}{" "}
                       {PACKAGES[t].priceMonthly > 0 ? "/month" : "(Instant activation)"}
                     </option>
                   ))}

@@ -1319,7 +1319,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               {/* Photos */}
               <div>
                 <label className="block text-xs font-bold text-[#3b4863] mb-1.5">
-                  Photos (up to 6 — first image is cover)
+                  Photos (up to 6, first image is cover)
                 </label>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
                   {fImages.map((url, idx) => (
@@ -1362,7 +1362,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               {/* Product Video (Optional) */}
               <div>
                 <label className="block text-xs font-bold text-[#3b4863] mb-1.5">
-                  Product Video (optional — paste YouTube link or upload MP4/WebM up to 25MB)
+                  Product Video (optional, paste YouTube link or upload MP4/WebM up to 25MB)
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <input

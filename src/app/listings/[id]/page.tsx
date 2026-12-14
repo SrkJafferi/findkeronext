@@ -1,12 +1,10 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
+import { cityToSlug, formatRs, getCategory } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
-import {
-  getSellerProfile,
-  queryApprovedListings,
-  queryListingById,
-} from "@/lib/listings";
+import { getSellerProfile, queryApprovedListings, queryListingById } from "@/lib/listings";
 import { ListingDetailClient } from "@/components/ListingDetailClient";
 import type { ListingReview } from "@/app/api/listings/[id]/reviews/route";
 
@@ -21,6 +19,55 @@ interface ReviewRow extends RowDataPacket {
   comment: string;
   verified_buyer: number;
   created_at: Date | string;
+}
+
+function getSiteUrl(): string {
+  return (process.env.SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
+function absoluteImageUrl(url: string | undefined, site: string): string | undefined {
+  if (!url) return undefined;
+  return /^https?:\/\//i.test(url) ? url : `${site}${url}`;
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const listing = await queryListingById(id, null);
+  if (!listing) {
+    return { title: "Listing Not Found | FindKero" };
+  }
+  const site = getSiteUrl();
+  const priceText = listing.price != null ? formatRs(listing.price) : "Contact for price";
+  const title = `${listing.title} - ${priceText} | FindKero`;
+  const description = (
+    listing.description ||
+    `${listing.title} in ${listing.area ? `${listing.area}, ` : ""}${listing.city} on FindKero.`
+  ).slice(0, 155);
+  const image = absoluteImageUrl(listing.images[0], site);
+  const url = `${site}/listings/${listing.id}`;
+
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      title,
+      description,
+      url,
+      type: "website",
+      ...(image ? { images: [{ url: image, alt: listing.title }] } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      ...(image ? { images: [image] } : {}),
+    },
+  };
 }
 
 export default async function ListingDetailPage({
@@ -41,7 +88,8 @@ export default async function ListingDetailPage({
     listing.viewsCount += 1;
   }
 
-  const [sameCategory, reviewRows, sellerProfile, sellerListings] = await Promise.all([
+  const [sameCity, sameCategory, reviewRows, sellerProfile, sellerListings] = await Promise.all([
+    queryApprovedListings({ category: listing.category, city: listing.city, limit: 8 }, user),
     queryApprovedListings({ category: listing.category, limit: 8 }, user),
     dbQuery<ReviewRow[]>(
       `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment, r.created_at,
@@ -57,7 +105,15 @@ export default async function ListingDetailPage({
     queryApprovedListings({ sellerId: listing.sellerId, limit: 8 }, user),
   ]);
 
-  const related = sameCategory.filter((item) => item.id !== listing.id).slice(0, 4);
+  const related: typeof sameCategory = [];
+  const seenRelated = new Set<string>([listing.id]);
+  for (const item of [...sameCity, ...sameCategory]) {
+    if (seenRelated.has(item.id)) continue;
+    seenRelated.add(item.id);
+    related.push(item);
+    if (related.length >= 4) break;
+  }
+
   const otherFromSeller = sellerListings.filter((item) => item.id !== listing.id).slice(0, 4);
   const initialReviews: ListingReview[] = reviewRows.map((r) => ({
     id: r.id,
@@ -70,14 +126,93 @@ export default async function ListingDetailPage({
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
   }));
 
+  const site = getSiteUrl();
+  const pageUrl = `${site}/listings/${listing.id}`;
+  const cat = getCategory(listing.category);
+  const cityCategoryUrl = `${site}/${cityToSlug(listing.city)}/${listing.category}`;
+  const image = absoluteImageUrl(listing.images[0], site);
+  const sellerName =
+    sellerProfile?.businessName || listing.sellerBusinessName || listing.sellerName;
+
+  const offerLd: Record<string, unknown> = {
+    "@type": "Offer",
+    url: pageUrl,
+    priceCurrency: "PKR",
+    availability: "https://schema.org/InStock",
+    seller: { "@type": "Organization", name: sellerName },
+  };
+  if (listing.price != null) offerLd.price = listing.price;
+  if (listing.itemCondition === "new") {
+    offerLd.itemCondition = "https://schema.org/NewCondition";
+  } else if (listing.itemCondition === "used") {
+    offerLd.itemCondition = "https://schema.org/UsedCondition";
+  }
+
+  const productLd: Record<string, unknown> = {
+    "@type": "Product",
+    name: listing.title,
+    description: listing.description || listing.title,
+    category: cat.name,
+    url: pageUrl,
+    ...(image ? { image: [image] } : {}),
+    offers: offerLd,
+  };
+  const specEntries = Object.entries(listing.attributes ?? {});
+  if (specEntries.length > 0) {
+    productLd.additionalProperty = specEntries.map(([key, value]) => ({
+      "@type": "PropertyValue",
+      name: key.replace(/_/g, " "),
+      value,
+    }));
+  }
+  if (listing.reviewsCount > 0 && listing.rating > 0) {
+    productLd.aggregateRating = {
+      "@type": "AggregateRating",
+      ratingValue: listing.rating,
+      reviewCount: listing.reviewsCount,
+    };
+  }
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "FindKero", item: `${site}/` },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: cat.name,
+            item: `${site}/search?category=${listing.category}`,
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: `${cat.name} in ${listing.city}`,
+            item: cityCategoryUrl,
+          },
+          { "@type": "ListItem", position: 4, name: listing.title, item: pageUrl },
+        ],
+      },
+      productLd,
+    ],
+  };
+
   return (
-    <ListingDetailClient
-      listing={listing}
-      related={related}
-      sellerListings={otherFromSeller}
-      sellerProfile={sellerProfile}
-      initialReviews={initialReviews}
-      user={user}
-    />
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
+      />
+      <ListingDetailClient
+        listing={listing}
+        related={related}
+        sellerListings={otherFromSeller}
+        sellerProfile={sellerProfile}
+        initialReviews={initialReviews}
+        user={user}
+      />
+    </>
   );
 }

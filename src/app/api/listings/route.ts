@@ -5,7 +5,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
 import { CATEGORIES, PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
-import { queryApprovedListings } from "@/lib/listings";
+import {
+  queryApprovedListings,
+  queryApprovedListingsPage,
+  type ListingFilters,
+} from "@/lib/listings";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
@@ -23,24 +27,44 @@ export async function GET(req: Request) {
         ? sortParam
         : "recommended";
 
-    const listings = await queryApprovedListings(
-      {
-        q: searchParams.get("q") || undefined,
-        category: searchParams.get("category") || undefined,
-        city: searchParams.get("city") || undefined,
-        tier: searchParams.get("tier") || undefined,
-        verifiedOnly: searchParams.get("verified") === "1",
-        minPrice: searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined,
-        maxPrice: searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined,
-        minRating: searchParams.get("minRating") ? Number(searchParams.get("minRating")) : undefined,
-        savedOnly: searchParams.get("saved") === "1",
-        sort,
-        limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : 100,
-      },
-      user
-    );
+    const filters: ListingFilters = {
+      q: searchParams.get("q") || undefined,
+      category: searchParams.get("category") || undefined,
+      city: searchParams.get("city") || undefined,
+      tier: searchParams.get("tier") || undefined,
+      verifiedOnly: searchParams.get("verified") === "1",
+      minPrice: searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined,
+      maxPrice: searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined,
+      minRating: searchParams.get("minRating") ? Number(searchParams.get("minRating")) : undefined,
+      savedOnly: searchParams.get("saved") === "1",
+      sort,
+      limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : 100,
+    };
 
-    return NextResponse.json({ listings });
+    const attrs: Record<string, string> = {};
+    for (const [key, value] of searchParams.entries()) {
+      if (key.startsWith("attr_") && value.trim()) {
+        attrs[key.slice(5)] = value.trim();
+      }
+    }
+    filters.attributeFilters = attrs;
+
+    const hasPaging = searchParams.has("page") || searchParams.has("pageSize");
+    if (hasPaging) {
+      const page = Number(searchParams.get("page") || 1);
+      const pageSize = Number(searchParams.get("pageSize") || 12);
+      const result = await queryApprovedListingsPage(filters, user, page, pageSize);
+      return NextResponse.json({
+        listings: result.items,
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+        totalPages: result.totalPages,
+      });
+    }
+
+    const listings = await queryApprovedListings(filters, user);
+    return NextResponse.json({ listings, total: listings.length });
   } catch (error) {
     console.error("GET /api/listings error:", error);
     return NextResponse.json({ error: "Could not load listings." }, { status: 500 });

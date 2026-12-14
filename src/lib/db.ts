@@ -432,7 +432,7 @@ const MIGRATIONS: Migration[] = [
         },
         {
           sellerId: basicSellerId,
-          title: "Dr. Ayesha Khan — Child Specialist (Paeds)",
+          title: "Dr. Ayesha Khan - Child Specialist (Paeds)",
           category: "health",
           city: "Karachi",
           area: "North Nazimabad",
@@ -614,7 +614,7 @@ const MIGRATIONS: Migration[] = [
         "Student Biryani & Karahi Family Deal": {
           images: ["/demo-products/biryani-deal-1.jpg"],
         },
-        "Dr. Ayesha Khan — Child Specialist (Paeds)": {
+        "Dr. Ayesha Khan - Child Specialist (Paeds)": {
           images: ["/demo-products/clinic-paeds-1.jpg"],
         },
         "O/A Level Maths & Physics Home Tutor": {
@@ -920,7 +920,7 @@ const MIGRATIONS: Migration[] = [
           min_order: "Rs 1,650",
           timings: "11 AM – 12 AM",
         },
-        "Dr. Ayesha Khan — Child Specialist (Paeds)": {
+        "Dr. Ayesha Khan - Child Specialist (Paeds)": {
           specialty: "Paediatrics (Child Specialist)",
           qualification: "FCPS Paediatrics",
           experience: "12 Years",
@@ -1021,6 +1021,102 @@ const MIGRATIONS: Migration[] = [
         );
         await conn.query(
           "ALTER TABLE listing_reviews ADD UNIQUE KEY uniq_review_user_listing (listing_id, user_id)"
+        );
+      }
+    },
+  },
+  {
+    id: "008_amanat_shield_maker_business",
+    run: async (conn) => {
+      const sellerEmail = "amanatashield@gmail.com";
+      const sellerPhone = "0300-5314504";
+
+      const [existingUsers] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM users WHERE email = ? LIMIT 1",
+        [sellerEmail]
+      );
+      let sellerId = existingUsers[0]?.id ? String(existingUsers[0].id) : "";
+      if (!sellerId) {
+        sellerId = crypto.randomUUID();
+        await conn.query(
+          `INSERT INTO users
+            (id, name, email, phone, city, role, package_tier, package_status, business_name, verified, password_hash)
+           VALUES (?, 'Zulfiqar Ali', ?, ?, 'Rawalpindi', 'seller', 'featured', 'active', 'Amanat Shield Maker', 1, ?)`,
+          [sellerId, sellerEmail, sellerPhone, hashPasswordSync("Amanat@12345")]
+        );
+      }
+
+      const area = "416 E Chota Babu, Saddar, Rawalpindi Cantt";
+      const services: Array<{
+        title: string;
+        unit: string;
+        businessType: string;
+        description: string;
+        images: string[];
+      }> = [
+        {
+          title: "Custom Key Chain & Molding Badge Maker",
+          unit: "Custom order",
+          businessType: "Key Chains & Molding Badges",
+          images: ["/amanat-shield/key-chain-1.jpg", "/amanat-shield/key-chain-2.jpg"],
+          description:
+            "Amanat Shield Maker crafts custom key chains (keychain) and molding badges in Rawalpindi Cantt. Personalised keychains for schools, companies, events, and gifts with laser engraving. Custom orders welcome. Call 0300-5314504.",
+        },
+        {
+          title: "Custom Medals, Awards & Trophies – Trophy Engraving",
+          unit: "Custom order",
+          businessType: "Medals, Awards & Trophies",
+          images: ["/amanat-shield/medals-1.jpg", "/amanat-shield/trophies-1.jpg"],
+          description:
+            "Custom medals, awards, and trophies including trophy engraving by Amanat Shield Maker in Rawalpindi Cantt. Ideal for schools, sports events, offices, and ceremonies, engraved with names, logos, and titles. Call 0300-5314504 for custom orders.",
+        },
+        {
+          title: "Crystal Shields & Plastic Shields with Laser Engraving",
+          unit: "Custom order",
+          businessType: "Crystal & Plastic Shields",
+          images: ["/amanat-shield/crystal-shield-1.jpg", "/amanat-shield/plastic-shield-1.jpg"],
+          description:
+            "Crystal shields, plastic shields, and laser-engraved mementos crafted by Amanat Shield Maker, Rawalpindi Cantt. Perfect for recognition and corporate gifts with custom text and logos. Call 0300-5314504 for custom orders.",
+        },
+        {
+          title: "Brass & Steel Name Plates – Etching & Screen Printing",
+          unit: "Custom order",
+          businessType: "Name Plates & Etching",
+          images: ["/amanat-shield/name-plates-1.jpg", "/amanat-shield/engraving-1.jpg"],
+          description:
+            "Custom brass and steel name plates (nameplates), etching, and screen printing by Amanat Shield Maker in Rawalpindi Cantt. Office name plates, door plates, industrial labels, and signage made to order. Call 0300-5314504 for custom orders.",
+        },
+        {
+          title: "Handicrafts, Wooden & Metal Mugs & Custom T-Shirts",
+          unit: "Custom order",
+          businessType: "Handicrafts, Mugs & T-Shirts",
+          images: ["/amanat-shield/mugs-1.jpg", "/amanat-shield/tshirts-1.jpg"],
+          description:
+            "Handicrafts, wooden and metal mugs, and custom printed T-shirts (tshirt) from Amanat Shield Maker, Rawalpindi Cantt. Great for corporate gifts, events, and souvenirs with your logo or design. Call 0300-5314504 for custom orders.",
+        },
+      ];
+
+      for (const item of services) {
+        const [exists] = await conn.query<RowDataPacket[]>(
+          "SELECT id FROM listings WHERE seller_id = ? AND title = ? LIMIT 1",
+          [sellerId, item.title]
+        );
+        if (exists.length > 0) continue;
+        await conn.query(
+          `INSERT INTO listings
+            (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, video_url, attributes_json, package_tier, status, verified, is_sample)
+           VALUES (?, ?, ?, 'shops', 'Rawalpindi', ?, NULL, ?, 'new', ?, ?, ?, NULL, ?, 'featured', 'approved', 1, 0)`,
+          [
+            crypto.randomUUID(),
+            sellerId,
+            item.title,
+            area,
+            item.unit,
+            sellerPhone,
+            item.description,
+            JSON.stringify(item.images),
+            JSON.stringify({ business_type: item.businessType }),
+          ]
         );
       }
     },
