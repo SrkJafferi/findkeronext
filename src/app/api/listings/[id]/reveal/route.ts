@@ -4,6 +4,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { toWhatsAppNumber } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 interface ListingContactRow extends RowDataPacket {
   id: string;
@@ -25,6 +26,11 @@ export async function POST(
         { error: "Please sign in as a buyer to reveal the seller's contact number.", requiresAuth: true },
         { status: 401 }
       );
+    }
+
+    const limit = checkRateLimit(`reveal:user:${user.id}`, 30, 10 * 60 * 1000);
+    if (!limit.allowed) {
+      return tooManyRequests(limit.retryAfterSeconds, "Too many contact reveal requests.");
     }
 
     const rows = await dbQuery<ListingContactRow[]>(

@@ -1,5 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { dbQuery } from "@/lib/db";
+import { parseAttributesJson } from "@/lib/attributes";
 import { maskPhone, type PackageTier } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
 
@@ -21,6 +22,7 @@ export interface PublicListing {
   description: string | null;
   images: string[];
   videoUrl: string | null;
+  attributes: Record<string, string>;
   packageTier: PackageTier;
   status: "pending" | "approved" | "rejected";
   verified: boolean;
@@ -50,6 +52,7 @@ interface ListingRow extends RowDataPacket {
   description: string | null;
   images_json: string;
   video_url?: string | null;
+  attributes_json?: string | null;
   package_tier: PackageTier;
   status: "pending" | "approved" | "rejected";
   verified: number;
@@ -96,6 +99,7 @@ export function serializeListing(
     description: row.description,
     images: parseImages(row.images_json),
     videoUrl: row.video_url ?? null,
+    attributes: parseAttributesJson(row.attributes_json),
     packageTier: row.package_tier,
     status: row.status,
     verified: Boolean(row.verified),
@@ -114,6 +118,7 @@ export interface ListingFilters {
   q?: string;
   category?: string;
   city?: string;
+  sellerId?: string;
   tier?: string;
   verifiedOnly?: boolean;
   minPrice?: number;
@@ -138,6 +143,10 @@ export async function queryApprovedListings(
   if (filters.city) {
     where.push("l.city = ?");
     params.push(filters.city);
+  }
+  if (filters.sellerId) {
+    where.push("l.seller_id = ?");
+    params.push(filters.sellerId);
   }
   if (filters.tier && ["basic", "featured", "premium"].includes(filters.tier)) {
     where.push("l.package_tier = ?");
@@ -238,6 +247,66 @@ export async function queryListingById(
 
   const exposePhone = Boolean(isOwnerOrAdmin || row.is_revealed);
   return serializeListing(row, exposePhone);
+}
+
+export interface SellerProfile {
+  id: string;
+  name: string;
+  businessName: string | null;
+  verified: boolean;
+  packageTier: PackageTier;
+  city: string;
+  memberSince: string;
+  activeListings: number;
+  avgRating: number;
+  totalReviews: number;
+}
+
+export async function getSellerProfile(sellerId: string): Promise<SellerProfile | null> {
+  const rows = await dbQuery<
+    (RowDataPacket & {
+      id: string;
+      name: string;
+      business_name: string | null;
+      verified: number;
+      package_tier: PackageTier;
+      city: string;
+      created_at: Date | string;
+      active_listings: number;
+      avg_rating: number | string | null;
+      total_reviews: number | string | null;
+    })[]
+  >(
+    `SELECT u.id, u.name, u.business_name, u.verified, u.package_tier, u.city, u.created_at,
+            (SELECT COUNT(*) FROM listings l
+              WHERE l.seller_id = u.id AND l.status = 'approved') AS active_listings,
+            (SELECT CASE WHEN COALESCE(SUM(l.reviews_count), 0) > 0
+                         THEN SUM(l.rating * l.reviews_count) / SUM(l.reviews_count)
+                         ELSE 0 END
+               FROM listings l
+              WHERE l.seller_id = u.id AND l.status = 'approved') AS avg_rating,
+            (SELECT COALESCE(SUM(l.reviews_count), 0) FROM listings l
+              WHERE l.seller_id = u.id AND l.status = 'approved') AS total_reviews
+     FROM users u
+     WHERE u.id = ?
+     LIMIT 1`,
+    [sellerId]
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    businessName: row.business_name,
+    verified: Boolean(row.verified),
+    packageTier: row.package_tier,
+    city: row.city,
+    memberSince:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    activeListings: Number(row.active_listings) || 0,
+    avgRating: Number(row.avg_rating) || 0,
+    totalReviews: Number(row.total_reviews) || 0,
+  };
 }
 
 export async function getMarketplaceStats(): Promise<{

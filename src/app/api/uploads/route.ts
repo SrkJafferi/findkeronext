@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 import { saveListingImage, saveListingVideo, saveReceiptImage } from "@/lib/uploads";
 
 export async function POST(req: Request) {
@@ -10,6 +11,11 @@ export async function POST(req: Request) {
     }
     if (user.role === "buyer") {
       return NextResponse.json({ error: "Only sellers can upload listing media." }, { status: 403 });
+    }
+
+    const limit = checkRateLimit(`upload:user:${user.id}`, 40, 60 * 60 * 1000);
+    if (!limit.allowed) {
+      return tooManyRequests(limit.retryAfterSeconds, "Too many uploads. Please try again later.");
     }
 
     const formData = await req.formData();

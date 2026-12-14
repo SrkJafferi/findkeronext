@@ -10,11 +10,13 @@ import {
   Crown,
   Edit3,
   ExternalLink,
+  HandCoins,
   Heart,
   ImagePlus,
   Landmark,
   Lock,
   MessageCircle,
+  MessageSquareText,
   Package,
   Phone,
   Plus,
@@ -27,6 +29,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import type { SessionUser } from "@/lib/auth";
+import { getCategoryAttributes } from "@/lib/attributes";
 import {
   CATEGORIES,
   CITIES,
@@ -54,6 +57,25 @@ interface ContactedItem {
   sellerName: string;
   actionType: string;
   buyerNote: string | null;
+  offerAmount: number | null;
+  createdAt: string;
+  lastInteractionAt: string;
+}
+
+interface SellerLeadItem {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingPrice: number | null;
+  listingUnit: string | null;
+  buyerName: string;
+  buyerPhone: string;
+  buyerEmail: string;
+  actionType: string;
+  buyerNote: string | null;
+  offerAmount: number | null;
+  leadStatus: string;
+  revealCount: number;
   createdAt: string;
   lastInteractionAt: string;
 }
@@ -85,6 +107,7 @@ interface OverviewResponse {
   myListings: PublicListing[];
   savedListings: PublicListing[];
   contactedListings: ContactedItem[];
+  sellerLeads: SellerLeadItem[];
   packageRequests: PackageRequestRow[];
   sellerAnalytics: SellerAnalytics | null;
 }
@@ -98,16 +121,18 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [user, setUser] = useState<SessionUser>(initialUser);
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"listings" | "contacted" | "saved" | "packages" | "analytics">(
+  const [tab, setTab] = useState<"listings" | "leads" | "contacted" | "saved" | "packages" | "analytics">(
     initialTabParam === "packages"
       ? "packages"
       : initialTabParam === "saved"
         ? "saved"
-        : initialTabParam === "contacted"
-          ? "contacted"
-          : initialUser.role === "buyer"
+        : initialTabParam === "leads" && initialUser.role !== "buyer"
+          ? "leads"
+          : initialTabParam === "contacted"
             ? "contacted"
-            : "listings"
+            : initialUser.role === "buyer"
+              ? "contacted"
+              : "listings"
   );
 
   // Listing Editor Modal state
@@ -122,6 +147,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [fUnit, setFUnit] = useState("");
   const [fCondition, setFCondition] = useState<"new" | "used" | "service">("new");
   const [fDesc, setFDesc] = useState("");
+  const [fAttributes, setFAttributes] = useState<Record<string, string>>({});
   const [fImages, setFImages] = useState<string[]>([]);
   const [fVideoUrl, setFVideoUrl] = useState("");
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
@@ -201,6 +227,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     setFUnit(item?.unit || "");
     setFCondition(item?.itemCondition || "new");
     setFDesc(item?.description || "");
+    setFAttributes(item?.attributes || {});
     setFImages(item?.images || []);
     setFVideoUrl(item?.videoUrl || "");
     setFormError(null);
@@ -275,6 +302,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
         unit: fUnit,
         itemCondition: fCondition,
         description: fDesc,
+        attributes: fAttributes,
         images: fImages,
         videoUrl: fVideoUrl,
       };
@@ -495,6 +523,19 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
             Contacted Sellers ({data?.contactedListings.length ?? 0})
           </button>
 
+          {user.role !== "buyer" && (
+            <button
+              type="button"
+              onClick={() => setTab("leads")}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                tab === "leads" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
+              }`}
+            >
+              <HandCoins className="w-4 h-4" />
+              Buyer Inquiries &amp; Offers ({data?.sellerLeads?.length ?? 0})
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setTab("saved")}
@@ -706,6 +747,108 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                             >
                               <Phone className="w-3.5 h-3.5" />
                               Call
+                            </a>
+                            <a
+                              href={`https://wa.me/${wa}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-[#3fd69a]" />
+                              WhatsApp
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* BUYER INQUIRIES & OFFERS (SELLER SIDE) */}
+            {tab === "leads" && user.role !== "buyer" && (
+              <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6">
+                <h2 className="font-display text-xl font-bold text-[#0f1d36] mb-1 flex items-center gap-2">
+                  <MessageSquareText className="w-5 h-5 text-[#0f8a5f]" />
+                  Buyer Inquiries &amp; Offers
+                </h2>
+                <p className="text-sm text-[#6c7791] mb-5">
+                  Every buyer question, price offer and contact reveal on your listings appears
+                  here. You also get an email alert when a buyer sends an inquiry or offer.
+                </p>
+
+                {!data?.sellerLeads?.length ? (
+                  <div className="border border-dashed border-[#c5cad6] rounded-2xl p-10 text-center">
+                    <p className="text-sm text-[#6c7791] mb-1">No buyer activity yet.</p>
+                    <p className="text-xs text-[#6c7791]">
+                      When a buyer sends an inquiry or makes an offer, you&apos;ll see it here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#e6e8ee]">
+                    {data.sellerLeads.map((lead) => {
+                      const wa = toWhatsAppNumber(lead.buyerPhone);
+                      const typeLabel =
+                        lead.actionType === "offer"
+                          ? "Offer"
+                          : lead.actionType === "inquiry"
+                            ? "Inquiry"
+                            : lead.actionType === "call_click"
+                              ? "Call Click"
+                              : lead.actionType === "whatsapp_click"
+                                ? "WhatsApp Click"
+                                : "Contact Reveal";
+                      const typeClass =
+                        lead.actionType === "offer"
+                          ? "bg-[#fff4e0] text-[#b54708]"
+                          : lead.actionType === "inquiry"
+                            ? "bg-[#e8f6ef] text-[#0a6b49]"
+                            : "bg-[#f4f6fa] text-[#3b4863]";
+                      return (
+                        <div
+                          key={lead.id}
+                          className="py-4 flex flex-wrap items-start justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${typeClass}`}
+                              >
+                                {typeLabel}
+                              </span>
+                              {lead.offerAmount != null && (
+                                <span className="text-sm font-extrabold text-[#0f1d36]">
+                                  Offer: {formatRs(lead.offerAmount)}
+                                </span>
+                              )}
+                              <span className="text-xs text-[#6c7791]">
+                                {timeAgo(lead.lastInteractionAt)}
+                              </span>
+                            </div>
+                            <Link
+                              href={`/listings/${lead.listingId}`}
+                              className="block font-bold text-[#0f1d36] hover:text-[#0f8a5f] mt-1.5"
+                            >
+                              {lead.listingTitle}
+                            </Link>
+                            <p className="text-xs text-[#6c7791] mt-0.5">
+                              From <b className="text-[#3b4863]">{lead.buyerName}</b> ·{" "}
+                              {lead.buyerPhone} · {lead.buyerEmail}
+                            </p>
+                            {lead.buyerNote && (
+                              <p className="text-xs text-[#3b4863] bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3 py-2 mt-2 max-w-xl">
+                                &ldquo;{lead.buyerNote}&rdquo;
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={`tel:+${wa}`}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              Call Buyer
                             </a>
                             <a
                               href={`https://wa.me/${wa}`}
@@ -1008,7 +1151,20 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                   <label className="block text-xs font-bold text-[#3b4863] mb-1">Category *</label>
                   <select
                     value={fCategory}
-                    onChange={(e) => setFCategory(e.target.value)}
+                    onChange={(e) => {
+                      const nextCategory = e.target.value;
+                      setFCategory(nextCategory);
+                      setFAttributes((prev) => {
+                        const allowed = new Set(
+                          getCategoryAttributes(nextCategory).map((def) => def.key)
+                        );
+                        const kept: Record<string, string> = {};
+                        for (const [key, value] of Object.entries(prev)) {
+                          if (allowed.has(key)) kept[key] = value;
+                        }
+                        return kept;
+                      });
+                    }}
                     className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
                   >
                     {CATEGORIES.map((c) => (
@@ -1112,6 +1268,53 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                   className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
                 />
               </div>
+
+              {/* Dynamic Category Specifications */}
+              {getCategoryAttributes(fCategory).length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-[#3b4863]">
+                    {getCategory(fCategory).name} Specifications (optional)
+                  </label>
+                  <p className="text-[11px] text-[#6c7791] mb-2">
+                    These details appear in a structured specs grid on your listing page.
+                  </p>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {getCategoryAttributes(fCategory).map((def) => (
+                      <div key={def.key}>
+                        <label className="block text-[11px] font-bold text-[#3b4863] mb-1">
+                          {def.label}
+                        </label>
+                        {def.options ? (
+                          <select
+                            value={fAttributes[def.key] ?? ""}
+                            onChange={(e) =>
+                              setFAttributes((prev) => ({ ...prev, [def.key]: e.target.value }))
+                            }
+                            className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                          >
+                            <option value="">{def.placeholder}</option>
+                            {def.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            value={fAttributes[def.key] ?? ""}
+                            onChange={(e) =>
+                              setFAttributes((prev) => ({ ...prev, [def.key]: e.target.value }))
+                            }
+                            placeholder={def.placeholder}
+                            maxLength={180}
+                            className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none focus:border-[#0f8a5f]"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Photos */}
               <div>

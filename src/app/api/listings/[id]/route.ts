@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
+import { sanitizeAttributes } from "@/lib/attributes";
 import { CATEGORIES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { queryListingById } from "@/lib/listings";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 import { removeListingImageByUrl } from "@/lib/uploads";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
@@ -37,6 +39,11 @@ export async function PATCH(
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const limit = checkRateLimit(`listing-edit:user:${user.id}`, 60, 60 * 60 * 1000);
+    if (!limit.allowed) {
+      return tooManyRequests(limit.retryAfterSeconds, "Too many listing edits.");
     }
 
     const rows = await dbQuery<ExistingListingRow[]>(
@@ -80,6 +87,7 @@ export async function PATCH(
       (rawVideoUrl.startsWith("/api/uploads/videos/") || /^https?:\/\//i.test(rawVideoUrl))
         ? rawVideoUrl
         : null;
+    const attributes = sanitizeAttributes(category, body.attributes);
 
     if (title.length < 3 || !VALID_CATEGORY_IDS.has(category) || !city || phone.replace(/\D/g, "").length < 10) {
       return NextResponse.json({ error: "Please check all required listing fields." }, { status: 400 });
@@ -89,7 +97,7 @@ export async function PATCH(
     await dbExecute(
       `UPDATE listings
        SET title = ?, category = ?, city = ?, area = ?, phone = ?, price = ?, unit = ?,
-           item_condition = ?, description = ?, images_json = ?, video_url = ?, status = ?
+           item_condition = ?, description = ?, images_json = ?, video_url = ?, attributes_json = ?, status = ?
        WHERE id = ?`,
       [
         title,
@@ -103,6 +111,7 @@ export async function PATCH(
         description,
         JSON.stringify(images),
         videoUrl,
+        JSON.stringify(attributes),
         nextStatus,
         id,
       ]

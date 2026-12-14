@@ -8,6 +8,7 @@ import {
   verifyPassword,
   type UserRole,
 } from "@/lib/auth";
+import { checkRateLimit, getClientIp, tooManyRequests } from "@/lib/rate-limit";
 import type { PackageTier } from "@/lib/constants";
 
 interface LoginUserRow extends RowDataPacket {
@@ -33,6 +34,15 @@ export async function POST(req: Request) {
 
     if (!email || !password) {
       return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
+    }
+
+    const ipLimit = checkRateLimit(`login:ip:${getClientIp(req)}`, 20, 15 * 60 * 1000);
+    const emailLimit = checkRateLimit(`login:email:${email}`, 8, 15 * 60 * 1000);
+    if (!ipLimit.allowed || !emailLimit.allowed) {
+      return tooManyRequests(
+        Math.max(ipLimit.retryAfterSeconds, emailLimit.retryAfterSeconds),
+        "Too many sign-in attempts."
+      );
     }
 
     const rows = await dbQuery<LoginUserRow[]>(

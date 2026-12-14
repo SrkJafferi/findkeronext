@@ -3,10 +3,16 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { createUserSession, hashPassword } from "@/lib/auth";
+import { checkRateLimit, getClientIp, tooManyRequests } from "@/lib/rate-limit";
 import type { PackageTier } from "@/lib/constants";
 
 export async function POST(req: Request) {
   try {
+    const ipLimit = checkRateLimit(`register:ip:${getClientIp(req)}`, 5, 60 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return tooManyRequests(ipLimit.retryAfterSeconds, "Too many sign-up attempts.");
+    }
+
     const body = await req.json();
     const name = String(body.name ?? "").trim();
     const email = String(body.email ?? "").trim().toLowerCase();
@@ -32,9 +38,9 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    if (password.length < 6) {
+    if (password.length < 8) {
       return NextResponse.json(
-        { error: "Password must be at least 6 characters long." },
+        { error: "Password must be at least 8 characters long." },
         { status: 400 }
       );
     }

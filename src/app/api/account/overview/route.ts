@@ -34,7 +34,7 @@ export async function GET() {
     );
 
     const contactedRows = await dbQuery<RowDataPacket[]>(
-      `SELECT cl.id AS lead_id, cl.listing_id, cl.action_type, cl.buyer_note, cl.created_at,
+      `SELECT cl.id AS lead_id, cl.listing_id, cl.action_type, cl.buyer_note, cl.offer_amount, cl.created_at,
               cl.last_interaction_at, l.title, l.category, l.city, l.area, l.price, l.unit,
               l.phone, l.package_tier, u.name AS seller_name, u.business_name AS seller_business_name
        FROM contact_leads cl
@@ -44,6 +44,23 @@ export async function GET() {
        ORDER BY cl.last_interaction_at DESC`,
       [user.id]
     );
+
+    let sellerLeadsRows: RowDataPacket[] = [];
+    if (user.role !== "buyer") {
+      sellerLeadsRows = await dbQuery<RowDataPacket[]>(
+        `SELECT cl.id, cl.listing_id, cl.action_type, cl.buyer_note, cl.offer_amount, cl.lead_status,
+                cl.reveal_count, cl.created_at, cl.last_interaction_at,
+                l.title AS listing_title, l.price AS listing_price, l.unit AS listing_unit,
+                b.name AS buyer_name, b.phone AS buyer_phone, b.email AS buyer_email
+         FROM contact_leads cl
+         JOIN listings l ON l.id = cl.listing_id
+         JOIN users b ON b.id = cl.buyer_id
+         WHERE cl.seller_id = ?
+         ORDER BY cl.last_interaction_at DESC
+         LIMIT 100`,
+        [user.id]
+      );
+    }
 
     const pkgRequests = await dbQuery<RowDataPacket[]>(
       `SELECT id, requested_tier, payment_method, payment_reference, receipt_url, notes, status, created_at
@@ -101,6 +118,27 @@ export async function GET() {
         sellerName: String(r.seller_business_name || r.seller_name),
         actionType: String(r.action_type),
         buyerNote: r.buyer_note ? String(r.buyer_note) : null,
+        offerAmount: r.offer_amount == null ? null : Number(r.offer_amount),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        lastInteractionAt:
+          r.last_interaction_at instanceof Date
+            ? r.last_interaction_at.toISOString()
+            : String(r.last_interaction_at),
+      })),
+      sellerLeads: sellerLeadsRows.map((r) => ({
+        id: String(r.id),
+        listingId: String(r.listing_id),
+        listingTitle: String(r.listing_title),
+        listingPrice: r.listing_price == null ? null : Number(r.listing_price),
+        listingUnit: r.listing_unit ? String(r.listing_unit) : null,
+        buyerName: String(r.buyer_name),
+        buyerPhone: String(r.buyer_phone),
+        buyerEmail: String(r.buyer_email),
+        actionType: String(r.action_type),
+        buyerNote: r.buyer_note ? String(r.buyer_note) : null,
+        offerAmount: r.offer_amount == null ? null : Number(r.offer_amount),
+        leadStatus: String(r.lead_status),
+        revealCount: Number(r.reveal_count),
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
         lastInteractionAt:
           r.last_interaction_at instanceof Date

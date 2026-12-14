@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
+import { sanitizeAttributes } from "@/lib/attributes";
 import { CATEGORIES, PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { queryApprovedListings } from "@/lib/listings";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
@@ -58,6 +60,11 @@ export async function POST(req: Request) {
       );
     }
 
+    const limit = checkRateLimit(`listing-create:user:${user.id}`, 20, 60 * 60 * 1000);
+    if (!limit.allowed) {
+      return tooManyRequests(limit.retryAfterSeconds, "You are creating listings too quickly.");
+    }
+
     const body = await req.json();
     const title = String(body.title ?? "").trim().slice(0, 140);
     const category = String(body.category ?? "").trim();
@@ -87,6 +94,7 @@ export async function POST(req: Request) {
       (rawVideoUrl.startsWith("/api/uploads/videos/") || /^https?:\/\//i.test(rawVideoUrl))
         ? rawVideoUrl
         : null;
+    const attributes = sanitizeAttributes(category, body.attributes);
 
     if (title.length < 3) {
       return NextResponse.json({ error: "Title must be at least 3 characters." }, { status: 400 });
@@ -126,8 +134,8 @@ export async function POST(req: Request) {
 
     await dbExecute(
       `INSERT INTO listings
-        (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, video_url, package_tier, status, verified)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, video_url, attributes_json, package_tier, status, verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         listingId,
         user.id,
@@ -142,6 +150,7 @@ export async function POST(req: Request) {
         description,
         JSON.stringify(images),
         videoUrl,
+        JSON.stringify(attributes),
         user.packageTier,
         initialStatus,
         isVerified,

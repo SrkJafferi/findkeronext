@@ -785,6 +785,246 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    id: "006_attributes_inquiries_reports",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS attributes_json LONGTEXT NULL AFTER video_url"
+      );
+      await conn.query(
+        "ALTER TABLE contact_leads MODIFY COLUMN action_type ENUM('reveal', 'call_click', 'whatsapp_click', 'inquiry', 'offer') NOT NULL DEFAULT 'reveal'"
+      );
+      await conn.query(
+        "ALTER TABLE contact_leads ADD COLUMN IF NOT EXISTS offer_amount BIGINT NULL AFTER buyer_note"
+      );
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS listing_reports (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          listing_id CHAR(36) NOT NULL,
+          reporter_id CHAR(36) NOT NULL,
+          reason VARCHAR(80) NOT NULL,
+          details VARCHAR(500) NULL,
+          status ENUM('open', 'reviewed', 'dismissed') NOT NULL DEFAULT 'open',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          resolved_at DATETIME NULL,
+          INDEX idx_reports_status (status, created_at),
+          INDEX idx_reports_listing (listing_id),
+          CONSTRAINT fk_reports_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+          CONSTRAINT fk_reports_reporter FOREIGN KEY (reporter_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      const attributeSeeds: Record<string, Record<string, string>> = {
+        "iPhone 15 Pro Max 256GB PTA Approved": {
+          pta_status: "PTA Approved",
+          storage: "256GB",
+          ram: "8GB",
+          battery_health: "100% (New)",
+          warranty: "1 Year Official Warranty",
+          box_pack: "Box Pack · Original Charger",
+        },
+        "MacBook Pro M3 14-inch (16GB / 512GB)": {
+          brand: "Apple",
+          model: "MacBook Pro M3 14-inch",
+          key_specs: "Apple M3 · 16GB RAM · 512GB SSD",
+          warranty: "1 Year International Warranty",
+          box_pack: "Box Pack",
+          accessories: "Space Black · Charger Included",
+        },
+        "Samsung Galaxy S24 Ultra 512GB Official PTA": {
+          pta_status: "PTA Approved",
+          storage: "512GB",
+          ram: "12GB",
+          battery_health: "100% (New)",
+          warranty: "Official Samsung Pakistan Warranty",
+          box_pack: "Unopened Box Pack · S-Pen Included",
+        },
+        "Haier 1.5 Ton DC Inverter AC (T3 Compressor)": {
+          brand: "Haier",
+          model: "1.5 Ton DC Inverter (T3)",
+          key_specs: "Full DC Inverter · T3 Compressor",
+          warranty: "10 Year Compressor Warranty",
+          box_pack: "Free Delivery Included",
+          accessories: "Remote · Installation Kit",
+        },
+        "5 Marla Modern Brand New House for Sale": {
+          property_type: "House",
+          bedrooms: "3",
+          bathrooms: "3",
+          covered_area: "5 Marla",
+          parking: "Car Porch",
+          features: "Solid Wood Doors · Attached Baths · Tiled Car Porch",
+        },
+        "2 Bed Luxury Apartment for Rent": {
+          property_type: "Flat / Apartment",
+          bedrooms: "2",
+          bathrooms: "2",
+          covered_area: "DHA Phase 6, Karachi",
+          parking: "Basement Parking",
+          features: "Standby Generator · 24/7 Security",
+        },
+        "Toyota Corolla Altis 1.6 Automatic 2020": {
+          model_year: "2020",
+          mileage: "58,000 km",
+          transmission: "Automatic",
+          fuel_type: "Petrol",
+          engine_capacity: "1600cc",
+          documents: "Complete File · Token Paid · 1st Owner",
+        },
+        "Suzuki Alto VXR AGS 2022": {
+          model_year: "2022",
+          mileage: "31,000 km",
+          transmission: "Automatic",
+          fuel_type: "Petrol",
+          engine_capacity: "660cc",
+          documents: "Biometric Ready · Single Hand Used",
+        },
+        "Noor Bridal & Festive Couture Collection": {
+          brand: "Noor Couture",
+          size: "Custom Fit",
+          fabric: "Hand-Embellished Fabric",
+          color: "As per design",
+          stitching: "Custom Stitched",
+          pieces: "Bridal / Walima Set",
+        },
+        "Royal Marquee & Event Catering Package": {
+          event_type: "Marquee & Catering",
+          capacity: "Up to 500 Guests",
+          services_included: "Live BBQ · Decor · Valet Parking",
+          travel_available: "Multan & Nearby",
+          booking_advance: "50% Advance",
+          team_size: "Full Event Crew",
+        },
+        "Bright Spark Solar & Home Electrician": {
+          service_area: "Islamabad & Rawalpindi",
+          availability: "Mon–Sat, 9 AM – 8 PM",
+          experience: "8+ Years",
+          inspection_charges: "Rs 800 per visit",
+          coverage: "House Wiring · UPS Inverter · Solar Cleaning",
+          team_size: "2 Technicians",
+        },
+        "Al-Madina Fresh Grocery & Kiryana Mart": {
+          business_type: "Grocery & Kiryana Store",
+          established_year: "2015",
+          payment_methods: "Cash · Easypaisa · JazzCash",
+          delivery: "45-Minute Delivery",
+          min_order: "Rs 500",
+          opening_hours: "9 AM – 11 PM Daily",
+        },
+        "Student Biryani & Karahi Family Deal": {
+          cuisine: "Pakistani · Biryani · Karahi",
+          specialty: "Chicken Biryani Family Bucket",
+          serving_size: "4 Persons",
+          delivery_available: "Available",
+          min_order: "Rs 1,650",
+          timings: "11 AM – 12 AM",
+        },
+        "Dr. Ayesha Khan — Child Specialist (Paeds)": {
+          specialty: "Paediatrics (Child Specialist)",
+          qualification: "FCPS Paediatrics",
+          experience: "12 Years",
+          timings: "Evening Clinic 5 PM – 9 PM (Mon–Sat)",
+          clinic_hospital: "North Nazimabad, Karachi",
+          appointment_required: "Both",
+        },
+        "O/A Level Maths & Physics Home Tutor": {
+          level: "O/A Levels · FSc · NUST NET",
+          subject: "Mathematics & Physics",
+          mode: "Home Tutoring",
+          experience: "7+ Years",
+          duration: "2–3 Sessions / Week",
+          timing: "Flexible Evening Slots",
+        },
+        "Full-Stack Next.js & UI Designer (Remote)": {
+          job_type: "Remote",
+          experience_required: "2+ Years",
+          education: "BS CS / Equivalent",
+          positions: "1",
+          working_hours: "Flexible Remote Hours",
+          skills: "React · Next.js · UI Design",
+        },
+        "Lens & Light Wedding Photography Studio": {
+          event_type: "Wedding & Corporate Photography",
+          capacity: "Full-Day Coverage",
+          services_included: "4K Cinematic Video · Drone Shots · Luxury Album",
+          travel_available: "Peshawar & Nearby",
+          booking_advance: "30% Advance",
+          team_size: "3–4 Crew Members",
+        },
+        "Quick Fix Plumbing & Geyser Service": {
+          service_area: "Lahore · Johar Town & Nearby",
+          availability: "24/7 Emergency",
+          experience: "10+ Years",
+          inspection_charges: "Rs 900 per visit",
+          coverage: "Leak Repair · Water Motor · Geyser Service",
+          team_size: "4 Technicians",
+        },
+        "Apple Watch Ultra 2 Titanium GPS + Cellular": {
+          brand: "Apple",
+          model: "Watch Ultra 2 (49mm Titanium)",
+          key_specs: "GPS + Cellular · Alpine Loop · 36-Hour Battery",
+          warranty: "1 Year Apple Warranty",
+          box_pack: "Box Pack",
+          accessories: "Alpine Loop Band · Magnetic Charger",
+        },
+        "RTX 4070 Custom Gaming & Workstation PC": {
+          brand: "Custom Build",
+          model: "RTX 4070 Gaming & Workstation PC",
+          key_specs: "Intel Core i7 14th Gen · RTX 4070 12GB · 32GB DDR5 · 1TB NVMe Gen4",
+          warranty: "2 Year Local Warranty",
+          box_pack: "Complete Build",
+          accessories: "Liquid Cooler · RGB Casing",
+        },
+      };
+
+      for (const [title, attrs] of Object.entries(attributeSeeds)) {
+        await conn.query(
+          "UPDATE listings SET attributes_json = ? WHERE title = ? AND (attributes_json IS NULL OR attributes_json = '')",
+          [JSON.stringify(attrs), title]
+        );
+      }
+    },
+  },
+  {
+    id: "007_password_resets_review_rules",
+    run: async (conn) => {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS password_resets (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          token_hash CHAR(64) NOT NULL UNIQUE,
+          expires_at DATETIME NOT NULL,
+          used_at DATETIME NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_password_resets_user (user_id),
+          INDEX idx_password_resets_exp (expires_at),
+          CONSTRAINT fk_password_resets_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      const [existingIdx] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.statistics
+         WHERE table_schema = DATABASE()
+           AND table_name = 'listing_reviews'
+           AND index_name = 'uniq_review_user_listing'
+         LIMIT 1`
+      );
+      if (existingIdx.length === 0) {
+        await conn.query(
+          `DELETE r1 FROM listing_reviews r1
+           JOIN listing_reviews r2
+             ON r1.listing_id = r2.listing_id
+            AND r1.user_id = r2.user_id
+            AND r1.user_id IS NOT NULL
+            AND (r1.created_at < r2.created_at OR (r1.created_at = r2.created_at AND r1.id < r2.id))`
+        );
+        await conn.query(
+          "ALTER TABLE listing_reviews ADD UNIQUE KEY uniq_review_user_listing (listing_id, user_id)"
+        );
+      }
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {

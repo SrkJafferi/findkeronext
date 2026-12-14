@@ -53,6 +53,18 @@ export async function GET() {
        LIMIT 200`
     );
 
+    const reportsRows = await dbQuery<RowDataPacket[]>(
+      `SELECT r.id, r.listing_id, r.reason, r.details, r.status, r.created_at, r.resolved_at,
+              l.title AS listing_title, l.status AS listing_status, l.city AS listing_city,
+              l.category AS listing_category,
+              u.name AS reporter_name, u.email AS reporter_email
+       FROM listing_reports r
+       JOIN listings l ON l.id = r.listing_id
+       LEFT JOIN users u ON u.id = r.reporter_id
+       ORDER BY FIELD(r.status, 'open', 'reviewed', 'dismissed'), r.created_at DESC
+       LIMIT 200`
+    );
+
     return NextResponse.json({
       listings: listingsRows.map((r) => serializeListing(r as never, true, true)),
       leads: leadsRows.map((r) => ({
@@ -74,6 +86,7 @@ export async function GET() {
         sellerPhone: String(r.seller_phone),
         actionType: String(r.action_type),
         buyerNote: r.buyer_note ? String(r.buyer_note) : null,
+        offerAmount: r.offer_amount == null ? null : Number(r.offer_amount),
         leadStatus: String(r.lead_status),
         adminNote: r.admin_note ? String(r.admin_note) : null,
         revealCount: Number(r.reveal_count),
@@ -115,6 +128,26 @@ export async function GET() {
         notes: r.notes ? String(r.notes) : null,
         status: String(r.status),
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+      reports: reportsRows.map((r) => ({
+        id: String(r.id),
+        listingId: String(r.listing_id),
+        listingTitle: String(r.listing_title),
+        listingStatus: String(r.listing_status),
+        listingCity: String(r.listing_city),
+        listingCategory: String(r.listing_category),
+        reporterName: r.reporter_name ? String(r.reporter_name) : "Deleted User",
+        reporterEmail: r.reporter_email ? String(r.reporter_email) : "",
+        reason: String(r.reason),
+        details: r.details ? String(r.details) : null,
+        status: String(r.status),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        resolvedAt:
+          r.resolved_at == null
+            ? null
+            : r.resolved_at instanceof Date
+              ? r.resolved_at.toISOString()
+              : String(r.resolved_at),
       })),
     });
   } catch (error) {

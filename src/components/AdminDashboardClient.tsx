@@ -9,6 +9,7 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Flag,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -43,6 +44,7 @@ interface AdminLead {
   sellerPhone: string;
   actionType: string;
   buyerNote: string | null;
+  offerAmount: number | null;
   leadStatus: "new" | "contacted" | "closed";
   adminNote: string | null;
   revealCount: number;
@@ -85,18 +87,36 @@ interface AdminPackageRequest {
   createdAt: string;
 }
 
+interface AdminReport {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingStatus: string;
+  listingCity: string;
+  listingCategory: string;
+  reporterName: string;
+  reporterEmail: string;
+  reason: string;
+  details: string | null;
+  status: "open" | "reviewed" | "dismissed";
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 interface AdminOverview {
   listings: PublicListing[];
   leads: AdminLead[];
   users: AdminUserRow[];
   packageRequests: AdminPackageRequest[];
+  reports: AdminReport[];
 }
 
 export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"overview" | "leads" | "listings" | "users">("overview");
+  const [view, setView] = useState<"overview" | "leads" | "reports" | "listings" | "users">("overview");
+  const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
 
@@ -218,6 +238,33 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     if (res.ok) {
       showToast("Sample listings deleted");
       await loadData();
+    }
+  }
+
+  async function resolveReport(
+    id: string,
+    status: "open" | "reviewed" | "dismissed",
+    removeListing = false
+  ) {
+    if (removeListing && !confirm("Reject this listing and remove it from the marketplace?")) {
+      return;
+    }
+    setResolvingReportId(id);
+    try {
+      const res = await fetch(`/api/admin/reports/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, removeListing }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        showToast(json.message || "Report updated");
+        await loadData();
+      } else {
+        showToast(json.error || "Could not update report");
+      }
+    } finally {
+      setResolvingReportId(null);
     }
   }
 
@@ -411,6 +458,10 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     () => (data?.packageRequests ?? []).filter((r) => r.status === "pending").length,
     [data]
   );
+  const openReportsCount = useMemo(
+    () => (data?.reports ?? []).filter((r) => r.status === "open").length,
+    [data]
+  );
   const sampleCount = useMemo(
     () => (data?.listings ?? []).filter((l) => l.isSample).length,
     [data]
@@ -513,6 +564,24 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
           {pendingListings.length > 0 && (
             <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {pendingListings.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView("reports")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "reports"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Flag className="w-4 h-4" />
+          Reported Listings
+          {openReportsCount > 0 && (
+            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+              {openReportsCount}
             </span>
           )}
         </button>
@@ -869,6 +938,11 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                               <span className="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#e8f6ef] text-[#0a6b49] capitalize">
                                 {lead.actionType.replace("_", " ")} ({lead.revealCount}x)
                               </span>
+                              {lead.offerAmount != null && (
+                                <span className="block text-xs font-extrabold text-[#b54708] mt-1">
+                                  Offer: {formatRs(lead.offerAmount)}
+                                </span>
+                              )}
                               <span className="text-xs text-[#6c7791] block mt-1">
                                 {timeAgo(lead.lastInteractionAt)}
                               </span>
@@ -900,6 +974,119 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                     </tbody>
                   </table>
                 </div>
+              </div>
+            )}
+
+            {/* REPORTED LISTINGS */}
+            {view === "reports" && (
+              <div className="space-y-5">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                    Reported Listings
+                  </h1>
+                  <p className="text-sm text-[#6c7791]">
+                    Buyer-submitted reports for scam, misleading info or policy violations. Review
+                    and take action.
+                  </p>
+                </div>
+
+                {!data.reports.length ? (
+                  <div className="bg-white border border-dashed border-[#c5cad6] rounded-2xl p-12 text-center text-sm text-[#6c7791]">
+                    No listings have been reported yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {data.reports.map((report) => {
+                      const statusClass =
+                        report.status === "open"
+                          ? "bg-[#fff4e0] text-[#b54708]"
+                          : report.status === "reviewed"
+                            ? "bg-[#e8f6ef] text-[#0a6b49]"
+                            : "bg-[#f4f6fa] text-[#6c7791]";
+                      return (
+                        <div
+                          key={report.id}
+                          className="bg-white border border-[#e6e8ee] rounded-2xl p-5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${statusClass}`}
+                                >
+                                  {report.status}
+                                </span>
+                                <span className="text-xs font-bold text-[#b54708]">
+                                  {report.reason}
+                                </span>
+                                <span className="text-xs text-[#6c7791]">
+                                  {timeAgo(report.createdAt)}
+                                </span>
+                              </div>
+                              <Link
+                                href={`/listings/${report.listingId}`}
+                                target="_blank"
+                                className="block font-bold text-[#0f1d36] hover:text-[#0f8a5f] mt-1.5"
+                              >
+                                {report.listingTitle}
+                              </Link>
+                              <p className="text-xs text-[#6c7791] mt-0.5">
+                                {getCategory(report.listingCategory).shortName} ·{" "}
+                                {report.listingCity} · Listing status:{" "}
+                                <b className="capitalize text-[#3b4863]">{report.listingStatus}</b>
+                              </p>
+                              <p className="text-xs text-[#6c7791] mt-1">
+                                Reported by <b className="text-[#3b4863]">{report.reporterName}</b>
+                                {report.reporterEmail ? ` (${report.reporterEmail})` : ""}
+                              </p>
+                              {report.details && (
+                                <p className="text-xs text-[#3b4863] bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3 py-2 mt-2 max-w-xl">
+                                  &ldquo;{report.details}&rdquo;
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {report.status !== "dismissed" && (
+                                <button
+                                  type="button"
+                                  disabled={resolvingReportId === report.id}
+                                  onClick={() => resolveReport(report.id, "dismissed")}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#c5cad6] text-xs font-bold text-[#3b4863] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  Dismiss
+                                </button>
+                              )}
+                              {report.status === "open" && (
+                                <button
+                                  type="button"
+                                  disabled={resolvingReportId === report.id}
+                                  onClick={() => resolveReport(report.id, "reviewed")}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#c5cad6] text-xs font-bold text-[#3b4863] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  Mark Reviewed
+                                </button>
+                              )}
+                              {report.listingStatus !== "rejected" && (
+                                <button
+                                  type="button"
+                                  disabled={resolvingReportId === report.id}
+                                  onClick={() => resolveReport(report.id, "reviewed", true)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#d92d20] hover:bg-[#b42318] text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Reject Listing
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

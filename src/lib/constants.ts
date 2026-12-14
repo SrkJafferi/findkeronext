@@ -157,6 +157,16 @@ export const PAYMENT_ACCOUNTS: PaymentAccount[] = [
   },
 ];
 
+export const REPORT_REASONS = [
+  "Scam / Fraud",
+  "Wrong or misleading information",
+  "Prohibited item",
+  "Duplicate listing",
+  "Offensive content",
+  "Item already sold / unavailable",
+  "Other",
+];
+
 export function getCategory(id: string): CategoryInfo {
   return CATEGORIES.find((c) => c.id === id) ?? CATEGORIES[0];
 }

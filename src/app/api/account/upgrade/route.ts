@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { PAYMENT_ACCOUNTS, type PackageTier } from "@/lib/constants";
 import { dbExecute } from "@/lib/db";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const VALID_METHODS = new Set(PAYMENT_ACCOUNTS.map((a) => a.bankName));
 
@@ -11,6 +12,11 @@ export async function POST(req: Request) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const limit = checkRateLimit(`upgrade:user:${user.id}`, 10, 60 * 60 * 1000);
+    if (!limit.allowed) {
+      return tooManyRequests(limit.retryAfterSeconds, "Too many package requests.");
     }
 
     const body = await req.json();
