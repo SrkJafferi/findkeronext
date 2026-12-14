@@ -1,0 +1,167 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2/promise";
+import { getCurrentUser } from "@/lib/auth";
+import { CATEGORIES, PACKAGES } from "@/lib/constants";
+import { dbExecute, dbQuery } from "@/lib/db";
+import { queryApprovedListings } from "@/lib/listings";
+
+const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
+
+export async function GET(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    const { searchParams } = new URL(req.url);
+    const sortParam = searchParams.get("sort");
+    const sort =
+      sortParam === "newest" ||
+      sortParam === "price_asc" ||
+      sortParam === "price_desc" ||
+      sortParam === "rating"
+        ? sortParam
+        : "recommended";
+
+    const listings = await queryApprovedListings(
+      {
+        q: searchParams.get("q") || undefined,
+        category: searchParams.get("category") || undefined,
+        city: searchParams.get("city") || undefined,
+        tier: searchParams.get("tier") || undefined,
+        verifiedOnly: searchParams.get("verified") === "1",
+        minPrice: searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined,
+        maxPrice: searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined,
+        minRating: searchParams.get("minRating") ? Number(searchParams.get("minRating")) : undefined,
+        savedOnly: searchParams.get("saved") === "1",
+        sort,
+        limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : 100,
+      },
+      user
+    );
+
+    return NextResponse.json({ listings });
+  } catch (error) {
+    console.error("GET /api/listings error:", error);
+    return NextResponse.json({ error: "Could not load listings." }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Please sign in to post a listing." }, { status: 401 });
+    }
+    if (user.role === "buyer") {
+      return NextResponse.json(
+        { error: "Switch your account to Seller mode in Account Settings to publish listings." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json();
+    const title = String(body.title ?? "").trim().slice(0, 140);
+    const category = String(body.category ?? "").trim();
+    const city = String(body.city ?? "").trim();
+    const area = String(body.area ?? "").trim().slice(0, 120) || null;
+    const phone = String(body.phone ?? user.phone).trim().slice(0, 30);
+    const price =
+      body.price === "" || body.price == null ? null : Math.max(0, Math.round(Number(body.price)));
+    const unit = String(body.unit ?? "").trim().slice(0, 60) || null;
+    const itemCondition =
+      body.itemCondition === "used" || body.itemCondition === "service"
+        ? body.itemCondition
+        : "new";
+    const description = String(body.description ?? "").trim().slice(0, 2000) || null;
+    const images: string[] = Array.isArray(body.images)
+      ? body.images
+          .filter(
+            (u: unknown): u is string =>
+              typeof u === "string" &&
+              (u.startsWith("/api/uploads/listings/") || u.startsWith("/demo-products/"))
+          )
+          .slice(0, 6)
+      : [];
+    const rawVideoUrl = typeof body.videoUrl === "string" ? body.videoUrl.trim().slice(0, 500) : "";
+    const videoUrl =
+      rawVideoUrl &&
+      (rawVideoUrl.startsWith("/api/uploads/videos/") || /^https?:\/\//i.test(rawVideoUrl))
+        ? rawVideoUrl
+        : null;
+
+    if (title.length < 3) {
+      return NextResponse.json({ error: "Title must be at least 3 characters." }, { status: 400 });
+    }
+    if (!VALID_CATEGORY_IDS.has(category)) {
+      return NextResponse.json({ error: "Please select a valid category." }, { status: 400 });
+    }
+    if (!city) {
+      return NextResponse.json({ error: "Please select a city." }, { status: 400 });
+    }
+    if (phone.replace(/\D/g, "").length < 10) {
+      return NextResponse.json({ error: "Please provide a valid contact phone number." }, { status: 400 });
+    }
+
+    // Enforce Seller Package Listing Quota (unless admin)
+    const pkg = PACKAGES[user.packageTier];
+    if (user.role !== "admin" && pkg.maxListings !== null) {
+      const [countRow] = await dbQuery<RowDataPacket[]>(
+        "SELECT COUNT(*) AS cnt FROM listings WHERE seller_id = ? AND status != 'rejected'",
+        [user.id]
+      );
+      const currentCount = Number(countRow?.cnt ?? 0);
+      if (currentCount >= pkg.maxListings) {
+        return NextResponse.json(
+          {
+            error: `Your ${pkg.name} package allows up to ${pkg.maxListings} listing${pkg.maxListings === 1 ? "" : "s"}. Upgrade to Featured or Premium to add more.`,
+            code: "PACKAGE_LIMIT_REACHED",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    const listingId = crypto.randomUUID();
+    const initialStatus = user.role === "admin" ? "approved" : "pending";
+    const isVerified = user.role === "admin" || user.verified || user.packageTier !== "basic" ? 1 : 0;
+
+    await dbExecute(
+      `INSERT INTO listings
+        (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, video_url, package_tier, status, verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        listingId,
+        user.id,
+        title,
+        category,
+        city,
+        area,
+        price,
+        unit,
+        itemCondition,
+        phone,
+        description,
+        JSON.stringify(images),
+        videoUrl,
+        user.packageTier,
+        initialStatus,
+        isVerified,
+      ]
+    );
+
+    return NextResponse.json(
+      {
+        id: listingId,
+        status: initialStatus,
+        packageTier: user.packageTier,
+        message:
+          initialStatus === "approved"
+            ? "Listing published live."
+            : "Submitted! Your listing will go live right after admin approval.",
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("POST /api/listings error:", error);
+    return NextResponse.json({ error: "Could not save listing." }, { status: 500 });
+  }
+}

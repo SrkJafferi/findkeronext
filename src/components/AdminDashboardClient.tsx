@@ -1,0 +1,1607 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Activity,
+  Check,
+  Download,
+  Edit3,
+  ExternalLink,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  Package,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import { FindKeroLogo } from "@/components/FindKeroLogo";
+import type { SessionUser } from "@/lib/auth";
+import { CATEGORIES, CITIES, formatRs, getCategory, timeAgo, type PackageTier } from "@/lib/constants";
+import type { PublicListing } from "@/lib/listings";
+
+interface AdminLead {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingCategory: string;
+  listingCity: string;
+  listingPrice: number | null;
+  listingPackage: string;
+  buyerId: string;
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  buyerCity: string;
+  sellerId: string;
+  sellerName: string;
+  sellerEmail: string;
+  sellerPhone: string;
+  actionType: string;
+  buyerNote: string | null;
+  leadStatus: "new" | "contacted" | "closed";
+  adminNote: string | null;
+  revealCount: number;
+  createdAt: string;
+  lastInteractionAt: string;
+}
+
+interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  city: string;
+  role: "buyer" | "seller" | "admin";
+  packageTier: PackageTier;
+  packageStatus: string;
+  requestedPackage: string | null;
+  businessName: string | null;
+  verified: boolean;
+  listingsCount: number;
+  buyerRevealsCount: number;
+  sellerLeadsCount: number;
+  createdAt: string;
+}
+
+interface AdminPackageRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  businessName: string | null;
+  currentTier: string;
+  requestedTier: PackageTier;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  receiptUrl: string | null;
+  notes: string | null;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+}
+
+interface AdminOverview {
+  listings: PublicListing[];
+  leads: AdminLead[];
+  users: AdminUserRow[];
+  packageRequests: AdminPackageRequest[];
+}
+
+export function AdminDashboardClient({ user }: { user: SessionUser }) {
+  const router = useRouter();
+  const [data, setData] = useState<AdminOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<"overview" | "leads" | "listings" | "users">("overview");
+  const [toast, setToast] = useState<string | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+
+  // Filters for listings
+  const [statusFilter, setStatusFilter] = useState<"pending" | "approved" | "rejected" | "">("pending");
+  const [listSearch, setListSearch] = useState("");
+  const [catFilter, setCatFilter] = useState("");
+  const [cityFilter, setCityFilter] = useState("");
+
+  // Filters for leads
+  const [leadSearch, setLeadSearch] = useState("");
+  const [leadStatusFilter, setLeadStatusFilter] = useState<"" | "new" | "contacted" | "closed">("");
+
+  // Complete Listing & User Configuration Modal
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editListingId, setEditListingId] = useState<string | null>(null);
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Listing fields
+  const [elTitle, setElTitle] = useState("");
+  const [elCat, setElCat] = useState("mobiles");
+  const [elCity, setElCity] = useState("Karachi");
+  const [elArea, setElArea] = useState("");
+  const [elPhone, setElPhone] = useState("");
+  const [elPrice, setElPrice] = useState("");
+  const [elUnit, setElUnit] = useState("");
+  const [elCond, setElCond] = useState<"new" | "used" | "service">("new");
+  const [elDesc, setElDesc] = useState("");
+  const [elVideoUrl, setElVideoUrl] = useState("");
+  const [elStatus, setElStatus] = useState<"pending" | "approved" | "rejected">("approved");
+  const [elTier, setElTier] = useState<PackageTier>("basic");
+  const [elVerified, setElVerified] = useState(false);
+
+  // User/Seller fields
+  const [euName, setEuName] = useState("");
+  const [euBizName, setEuBizName] = useState("");
+  const [euEmail, setEuEmail] = useState("");
+  const [euPhone, setEuPhone] = useState("");
+  const [euCity, setEuCity] = useState("Karachi");
+  const [euRole, setEuRole] = useState<"buyer" | "seller" | "admin">("seller");
+  const [euTier, setEuTier] = useState<PackageTier>("basic");
+  const [euVerified, setEuVerified] = useState(false);
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((p) => (p === msg ? null : p)), 2800);
+  }
+
+  const fetchAdminOverview = useCallback(async (): Promise<AdminOverview | null> => {
+    const res = await fetch("/api/admin/overview");
+    if (res.status === 401 || res.status === 403) {
+      router.push("/login?next=/admin");
+      return null;
+    }
+    if (!res.ok) return null;
+    return (await res.json()) as AdminOverview;
+  }, [router]);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const json = await fetchAdminOverview();
+      if (json) setData(json);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchAdminOverview]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAdminOverview()
+      .then((json) => {
+        if (active && json) setData(json);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchAdminOverview]);
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/");
+    router.refresh();
+  }
+
+  async function updateListing(
+    id: string,
+    patch: { status?: string; verified?: boolean; packageTier?: PackageTier }
+  ) {
+    const res = await fetch(`/api/admin/listings/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      showToast("Listing updated");
+      await loadData();
+    } else {
+      showToast("Could not update listing");
+    }
+  }
+
+  async function deleteListing(id: string) {
+    if (!confirm("Permanently delete this listing?")) return;
+    const res = await fetch(`/api/admin/listings/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      showToast("Listing deleted");
+      await loadData();
+    }
+  }
+
+  async function deleteSampleListings() {
+    if (!confirm("Delete all sample listings from setup? Real user listings are kept.")) return;
+    const res = await fetch("/api/admin/listings?sample=1", { method: "DELETE" });
+    if (res.ok) {
+      showToast("Sample listings deleted");
+      await loadData();
+    }
+  }
+
+  async function updateUser(
+    id: string,
+    patch: {
+      packageTier?: PackageTier;
+      verified?: boolean;
+      role?: string;
+      requestId?: string;
+      requestAction?: "approved" | "rejected";
+    }
+  ) {
+    const res = await fetch(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      showToast("User & package updated");
+      await loadData();
+    } else {
+      showToast("Update failed");
+    }
+  }
+
+  function openConfigModal(listing: PublicListing | null, userRow: AdminUserRow | null) {
+    const resolvedUser =
+      userRow || (listing ? data?.users.find((u) => u.id === listing.sellerId) ?? null : null);
+
+    setEditListingId(listing ? listing.id : null);
+    if (listing) {
+      setElTitle(listing.title);
+      setElCat(listing.category);
+      setElCity(listing.city);
+      setElArea(listing.area || "");
+      setElPhone(listing.phone || "");
+      setElPrice(listing.price != null ? String(listing.price) : "");
+      setElUnit(listing.unit || "");
+      setElCond(listing.itemCondition);
+      setElDesc(listing.description || "");
+      setElVideoUrl(listing.videoUrl || "");
+      setElStatus(listing.status);
+      setElTier(listing.packageTier);
+      setElVerified(listing.verified);
+    }
+
+    setEditUserId(resolvedUser ? resolvedUser.id : null);
+    if (resolvedUser) {
+      setEuName(resolvedUser.name);
+      setEuBizName(resolvedUser.businessName || "");
+      setEuEmail(resolvedUser.email);
+      setEuPhone(resolvedUser.phone);
+      setEuCity(resolvedUser.city);
+      setEuRole(resolvedUser.role);
+      setEuTier(resolvedUser.packageTier);
+      setEuVerified(resolvedUser.verified);
+    }
+
+    setEditModalOpen(true);
+  }
+
+  async function saveCompleteConfig(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingConfig(true);
+    try {
+      if (editListingId) {
+        const lRes = await fetch(`/api/admin/listings/${editListingId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: elTitle,
+            category: elCat,
+            city: elCity,
+            area: elArea,
+            phone: elPhone,
+            price: elPrice === "" ? null : Number(elPrice),
+            unit: elUnit,
+            itemCondition: elCond,
+            description: elDesc,
+            videoUrl: elVideoUrl,
+            status: elStatus,
+            packageTier: elTier,
+            verified: elVerified,
+          }),
+        });
+        if (!lRes.ok) {
+          showToast("Failed to save listing settings");
+          return;
+        }
+      }
+
+      if (editUserId) {
+        const uRes = await fetch(`/api/admin/users/${editUserId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: euName,
+            businessName: euBizName,
+            email: euEmail,
+            phone: euPhone,
+            city: euCity,
+            role: euRole,
+            packageTier: euTier,
+            verified: euVerified,
+          }),
+        });
+        if (!uRes.ok) {
+          showToast("Failed to save user settings");
+          return;
+        }
+      }
+
+      setEditModalOpen(false);
+      showToast("Listing & user settings saved!");
+      await loadData();
+    } finally {
+      setSavingConfig(false);
+    }
+  }
+
+  async function updateLeadStatus(id: string, leadStatus: "new" | "contacted" | "closed") {
+    const res = await fetch(`/api/admin/leads/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ leadStatus }),
+    });
+    if (res.ok) {
+      showToast("Lead status updated");
+      await loadData();
+    }
+  }
+
+  function exportLeadsCsv() {
+    if (!data?.leads.length) return;
+    const header = [
+      "Lead ID",
+      "Timestamp",
+      "Buyer Name",
+      "Buyer Email",
+      "Buyer Phone",
+      "Buyer City",
+      "Listing Title",
+      "Listing Package",
+      "Listing Price",
+      "Seller Name",
+      "Seller Phone",
+      "Action",
+      "Reveal Count",
+      "Lead Status",
+      "Buyer Note",
+    ];
+    const rows = data.leads.map((l) => [
+      l.id,
+      l.lastInteractionAt,
+      l.buyerName,
+      l.buyerEmail,
+      l.buyerPhone,
+      l.buyerCity,
+      l.listingTitle,
+      l.listingPackage,
+      l.listingPrice ?? "",
+      l.sellerName,
+      l.sellerPhone,
+      l.actionType,
+      l.revealCount,
+      l.leadStatus,
+      (l.buyerNote || "").replace(/[\r\n]+/g, " "),
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `findkero-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const pendingListings = useMemo(
+    () => (data?.listings ?? []).filter((l) => l.status === "pending"),
+    [data]
+  );
+  const newLeadsCount = useMemo(
+    () => (data?.leads ?? []).filter((l) => l.leadStatus === "new").length,
+    [data]
+  );
+  const pendingPkgCount = useMemo(
+    () => (data?.packageRequests ?? []).filter((r) => r.status === "pending").length,
+    [data]
+  );
+  const sampleCount = useMemo(
+    () => (data?.listings ?? []).filter((l) => l.isSample).length,
+    [data]
+  );
+
+  const filteredListings = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return (data?.listings ?? []).filter((l) => {
+      if (statusFilter && l.status !== statusFilter) return false;
+      if (catFilter && l.category !== catFilter) return false;
+      if (cityFilter && l.city !== cityFilter) return false;
+      if (
+        q &&
+        !`${l.title} ${l.area ?? ""} ${l.phone ?? ""} ${l.sellerName} ${l.sellerEmail ?? ""}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, statusFilter, catFilter, cityFilter, listSearch]);
+
+  const filteredLeads = useMemo(() => {
+    const q = leadSearch.trim().toLowerCase();
+    return (data?.leads ?? []).filter((l) => {
+      if (leadStatusFilter && l.leadStatus !== leadStatusFilter) return false;
+      if (
+        q &&
+        !`${l.buyerName} ${l.buyerEmail} ${l.buyerPhone} ${l.sellerName} ${l.sellerPhone} ${l.listingTitle}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, leadSearch, leadStatusFilter]);
+
+  const categoryBreakdown = useMemo(() => {
+    const listings = data?.listings ?? [];
+    const counts = CATEGORIES.map((c) => ({
+      name: c.shortName,
+      count: listings.filter((l) => l.category === c.id).length,
+    })).sort((a, b) => b.count - a.count);
+    const max = Math.max(1, ...counts.map((c) => c.count));
+    return { counts, max };
+  }, [data]);
+
+  return (
+    <div className="min-h-screen grid lg:grid-cols-[260px_1fr] bg-[#f4f6fa]">
+      {/* SIDEBAR */}
+      <aside className="bg-[#0b1a33] text-white p-5 flex flex-col gap-2 lg:sticky lg:top-0 lg:h-screen">
+        <div className="px-2 mb-5">
+          <FindKeroLogo variant="dark" badge="ADMIN" />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setView("overview")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "overview"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <LayoutDashboard className="w-4 h-4" />
+          Overview
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView("leads")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "leads"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Activity className="w-4 h-4" />
+          Buyer–Seller Leads
+          {newLeadsCount > 0 && (
+            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+              {newLeadsCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView("listings")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "listings"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <ListChecks className="w-4 h-4" />
+          Listings
+          {pendingListings.length > 0 && (
+            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+              {pendingListings.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView("users")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "users"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          Users &amp; Packages
+          {pendingPkgCount > 0 && (
+            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+              {pendingPkgCount}
+            </span>
+          )}
+        </button>
+
+        <Link
+          href="/"
+          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-white/75 hover:bg-white/8 hover:text-white transition"
+        >
+          <ExternalLink className="w-4 h-4" />
+          View Live Marketplace
+        </Link>
+
+        <div className="mt-auto pt-4 border-t border-white/10 text-xs text-white/60 space-y-2">
+          <div className="px-2">
+            <b className="text-white block truncate">{user.email}</b>
+            <span>Administrator</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-white/20 text-white/90 hover:bg-white/10 font-semibold cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <main className="p-5 sm:p-8 min-w-0">
+        {loading || !data ? (
+          <div className="bg-white border border-[#e6e8ee] rounded-2xl p-12 text-center text-[#6c7791]">
+            Loading FindKero Admin Control Center…
+          </div>
+        ) : (
+          <>
+            {/* OVERVIEW */}
+            {view === "overview" && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                      Admin Overview
+                    </h1>
+                    <p className="text-sm text-[#6c7791]">
+                      Real-time marketplace listings, buyer contact reveals, and seller packages.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setView("leads")}
+                    className="inline-flex items-center gap-2 bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  >
+                    <Activity className="w-4 h-4" />
+                    Inspect All Buyer Leads ({data.leads.length})
+                  </button>
+                </div>
+
+                {/* KPI CARDS */}
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+                    <span className="text-xs font-bold text-[#6c7791]">Buyer Contact Reveals</span>
+                    <b className="font-display text-3xl text-[#0f8a5f] block mt-1">
+                      {data.leads.length}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+                    <span className="text-xs font-bold text-[#6c7791]">Pending Review</span>
+                    <b className="font-display text-3xl text-[#b54708] block mt-1">
+                      {pendingListings.length}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+                    <span className="text-xs font-bold text-[#6c7791]">Live Listings</span>
+                    <b className="font-display text-3xl text-[#0f1d36] block mt-1">
+                      {data.listings.filter((l) => l.status === "approved").length}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+                    <span className="text-xs font-bold text-[#6c7791]">Featured / Premium</span>
+                    <b className="font-display text-3xl text-[#0f1d36] block mt-1">
+                      {data.listings.filter((l) => l.packageTier !== "basic").length}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+                    <span className="text-xs font-bold text-[#6c7791]">Registered Users</span>
+                    <b className="font-display text-3xl text-[#0f1d36] block mt-1">
+                      {data.users.length}
+                    </b>
+                  </div>
+                </div>
+
+                {/* RECENT BUYER-SELLER INTEREST */}
+                <div className="bg-white border border-[#e6e8ee] rounded-2xl p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h2 className="font-bold text-base text-[#0f1d36]">
+                        Latest Buyer–Seller Contact Reveals
+                      </h2>
+                      <p className="text-xs text-[#6c7791]">
+                        Shows which buyer revealed a seller&apos;s phone number and which product they want.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setView("leads")}
+                      className="text-xs font-bold text-[#0f8a5f] hover:underline cursor-pointer"
+                    >
+                      Open Full Lead Tracker →
+                    </button>
+                  </div>
+
+                  {!data.leads.length ? (
+                    <p className="text-sm text-[#6c7791]">No buyer contact reveals recorded yet.</p>
+                  ) : (
+                    <div className="divide-y divide-[#e6e8ee] text-sm">
+                      {data.leads.slice(0, 6).map((lead) => (
+                        <div
+                          key={lead.id}
+                          className="py-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div>
+                            <span className="font-bold text-[#0f1d36]">{lead.buyerName}</span>{" "}
+                            <span className="text-xs text-[#6c7791]">({lead.buyerPhone})</span>
+                            <span className="mx-2 text-[#6c7791]">→ interested in</span>
+                            <span className="font-semibold text-[#0f8a5f]">
+                              {lead.listingTitle}
+                            </span>{" "}
+                            <span className="text-xs text-[#6c7791]">
+                              by {lead.sellerName} ({lead.sellerPhone})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-[#6c7791]">
+                              {timeAgo(lead.lastInteractionAt)}
+                            </span>
+                            <span
+                              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                lead.leadStatus === "new"
+                                  ? "bg-[#fff4e0] text-[#b54708]"
+                                  : lead.leadStatus === "contacted"
+                                    ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                    : "bg-[#f4f6fa] text-[#6c7791]"
+                              }`}
+                            >
+                              {lead.leadStatus}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* CATEGORY BARS + PENDING QUEUE */}
+                <div className="grid lg:grid-cols-2 gap-6">
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-6">
+                    <h3 className="font-bold text-base mb-4">Listings by Category</h3>
+                    <div className="space-y-2.5 text-xs">
+                      {categoryBreakdown.counts.map((c) => (
+                        <div
+                          key={c.name}
+                          className="grid grid-cols-[110px_1fr_32px] items-center gap-3"
+                        >
+                          <span className="font-semibold text-[#3b4863] truncate">{c.name}</span>
+                          <div className="h-2.5 rounded-full bg-[#eef0f4] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#0f8a5f]"
+                              style={{ width: `${(c.count / categoryBreakdown.max) * 100}%` }}
+                            />
+                          </div>
+                          <span className="text-right font-bold text-[#6c7791]">{c.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-6">
+                    <h3 className="font-bold text-base mb-4">Waiting for Review</h3>
+                    {!pendingListings.length ? (
+                      <p className="text-sm text-[#6c7791]">All caught up! No pending listings.</p>
+                    ) : (
+                      <div className="divide-y divide-[#e6e8ee]">
+                        {pendingListings.slice(0, 6).map((l) => (
+                          <div key={l.id} className="py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <b className="block text-sm text-[#0f1d36] truncate">{l.title}</b>
+                              <small className="text-xs text-[#6c7791]">
+                                {l.sellerName} · {l.city} · {timeAgo(l.createdAt)}
+                              </small>
+                            </div>
+                            <div className="flex gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => updateListing(l.id, { status: "approved" })}
+                                title="Approve"
+                                className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0f8a5f] hover:bg-[#e8f6ef] grid place-items-center cursor-pointer"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateListing(l.id, { status: "rejected" })}
+                                title="Reject"
+                                className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#d92d20] hover:bg-[#fdecea] grid place-items-center cursor-pointer"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {sampleCount > 0 && (
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h3 className="font-bold text-base text-[#0f1d36]">Sample Seeded Listings</h3>
+                      <p className="text-xs text-[#6c7791]">
+                        There are currently <b>{sampleCount}</b> demo listings from initial setup.
+                        You can remove them cleanly anytime before launch.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={deleteSampleListings}
+                      className="inline-flex items-center gap-1.5 border border-[#f9c6c2] text-[#d92d20] hover:bg-[#fdecea] px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Sample Listings
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* BUYER-SELLER LEADS TRACKER */}
+            {view === "leads" && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                      Buyer–Seller Lead Tracker
+                    </h1>
+                    <p className="text-sm text-[#6c7791]">
+                      Every time a buyer reveals or contacts a seller, the full match is logged here.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={exportLeadsCsv}
+                    className="inline-flex items-center gap-2 bg-[#0b1a33] text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Export CSV
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-3 items-center">
+                  <div className="relative flex-1 min-w-[240px] max-w-md">
+                    <Search className="w-4 h-4 text-[#6c7791] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={leadSearch}
+                      onChange={(e) => setLeadSearch(e.target.value)}
+                      placeholder="Search buyer, seller, phone, or listing…"
+                      className="w-full bg-white border border-[#e6e8ee] rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <select
+                    value={leadStatusFilter}
+                    onChange={(e) => setLeadStatusFilter(e.target.value as typeof leadStatusFilter)}
+                    className="bg-white border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm font-semibold"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="new">New</option>
+                    <option value="contacted">Contacted</option>
+                    <option value="closed">Closed</option>
+                  </select>
+                </div>
+
+                <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-[#fafbfc] border-b border-[#e6e8ee] text-[11px] uppercase tracking-wider text-[#6c7791]">
+                        <th className="py-3.5 px-4">Buyer Details</th>
+                        <th className="py-3.5 px-4">Interested Listing</th>
+                        <th className="py-3.5 px-4">Seller Details</th>
+                        <th className="py-3.5 px-4">Contact Activity</th>
+                        <th className="py-3.5 px-4">Lead Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e6e8ee] text-sm">
+                      {!filteredLeads.length ? (
+                        <tr>
+                          <td colSpan={5} className="py-10 text-center text-[#6c7791]">
+                            No matching buyer–seller leads yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLeads.map((lead) => (
+                          <tr key={lead.id} className="hover:bg-[#fafbfc]">
+                            <td className="py-3.5 px-4 align-top">
+                              <b className="block text-[#0f1d36]">{lead.buyerName}</b>
+                              <span className="text-xs text-[#0f8a5f] font-semibold block">
+                                {lead.buyerPhone}
+                              </span>
+                              <span className="text-xs text-[#6c7791] block">
+                                {lead.buyerEmail} · {lead.buyerCity}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 align-top">
+                              <Link
+                                href={`/listings/${lead.listingId}`}
+                                className="font-bold text-[#0f1d36] hover:text-[#0f8a5f] block"
+                              >
+                                {lead.listingTitle}
+                              </Link>
+                              <span className="text-xs text-[#6c7791] block">
+                                {getCategory(lead.listingCategory).shortName} · {lead.listingCity} ·{" "}
+                                {formatRs(lead.listingPrice)}
+                              </span>
+                              <span className="inline-block mt-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[#f4f6fa] text-[#3b4863]">
+                                {lead.listingPackage} tier
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 align-top">
+                              <b className="block text-[#0f1d36]">{lead.sellerName}</b>
+                              <span className="text-xs font-semibold text-[#3b4863] block">
+                                {lead.sellerPhone}
+                              </span>
+                              <span className="text-xs text-[#6c7791] block">{lead.sellerEmail}</span>
+                            </td>
+                            <td className="py-3.5 px-4 align-top">
+                              <span className="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#e8f6ef] text-[#0a6b49] capitalize">
+                                {lead.actionType.replace("_", " ")} ({lead.revealCount}x)
+                              </span>
+                              <span className="text-xs text-[#6c7791] block mt-1">
+                                {timeAgo(lead.lastInteractionAt)}
+                              </span>
+                              {lead.buyerNote && (
+                                <p className="text-xs text-[#3b4863] bg-[#f7f8fb] rounded-lg p-2 mt-1.5 max-w-xs">
+                                  &ldquo;{lead.buyerNote}&rdquo;
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 align-top">
+                              <select
+                                value={lead.leadStatus}
+                                onChange={(e) =>
+                                  updateLeadStatus(
+                                    lead.id,
+                                    e.target.value as "new" | "contacted" | "closed"
+                                  )
+                                }
+                                className="border border-[#e6e8ee] rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white outline-none"
+                              >
+                                <option value="new">New</option>
+                                <option value="contacted">Contacted</option>
+                                <option value="closed">Closed</option>
+                              </select>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* LISTINGS MANAGEMENT */}
+            {view === "listings" && (
+              <div className="space-y-5">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                    Manage Listings
+                  </h1>
+                  <p className="text-sm text-[#6c7791]">
+                    Approve, verify, assign Basic / Featured / Premium tier, or remove listings.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex bg-white border border-[#e6e8ee] rounded-xl p-1">
+                    {(
+                      [
+                        ["pending", "Pending"],
+                        ["approved", "Approved"],
+                        ["rejected", "Rejected"],
+                        ["", "All"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setStatusFilter(val)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                          statusFilter === val
+                            ? "bg-[#0b1a33] text-white"
+                            : "text-[#3b4863] hover:bg-[#f7f8fb]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    value={listSearch}
+                    onChange={(e) => setListSearch(e.target.value)}
+                    placeholder="Search title, seller, phone…"
+                    className="bg-white border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none min-w-[200px]"
+                  />
+
+                  <select
+                    value={catFilter}
+                    onChange={(e) => setCatFilter(e.target.value)}
+                    className="bg-white border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="">All Categories</option>
+                    {CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.shortName}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={cityFilter}
+                    onChange={(e) => setCityFilter(e.target.value)}
+                    className="bg-white border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="">All Cities</option>
+                    {CITIES.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-x-auto">
+                  <table className="w-full min-w-[780px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-[#fafbfc] border-b border-[#e6e8ee] text-[11px] uppercase tracking-wider text-[#6c7791]">
+                        <th className="py-3.5 px-3">Listing</th>
+                        <th className="py-3.5 px-3">Seller Email</th>
+                        <th className="py-3.5 px-3">Category</th>
+                        <th className="py-3.5 px-3">Price</th>
+                        <th className="py-3.5 px-3">Status</th>
+                        <th className="py-3.5 px-3">Package</th>
+                        <th className="py-3.5 px-3">Verified</th>
+                        <th className="py-3.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e6e8ee] text-sm">
+                      {!filteredListings.length ? (
+                        <tr>
+                          <td colSpan={8} className="py-10 text-center text-[#6c7791]">
+                            No listings match this filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredListings.map((l) => (
+                          <tr key={l.id} className="hover:bg-[#fafbfc]">
+                            <td className="py-3.5 px-4">
+                              <b className="block text-[#0f1d36]">{l.title}</b>
+                              <small className="text-xs text-[#6c7791]">
+                                {l.sellerBusinessName || l.sellerName} · {l.city} · {l.phone}
+                              </small>
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-[#3b4863] font-medium">
+                              {l.sellerEmail || "—"}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs font-semibold">
+                              {getCategory(l.category).shortName}
+                            </td>
+                            <td className="py-3.5 px-4 font-bold text-xs">{formatRs(l.price)}</td>
+                            <td className="py-3.5 px-4">
+                              <span
+                                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                  l.status === "approved"
+                                    ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                    : l.status === "pending"
+                                      ? "bg-[#fff4e0] text-[#b54708]"
+                                      : "bg-[#fdecea] text-[#d92d20]"
+                                }`}
+                              >
+                                {l.status}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <select
+                                value={l.packageTier}
+                                onChange={(e) =>
+                                  updateListing(l.id, { packageTier: e.target.value as PackageTier })
+                                }
+                                className="border border-[#e6e8ee] rounded-lg px-2 py-1 text-xs font-bold bg-white"
+                              >
+                                <option value="basic">Basic</option>
+                                <option value="featured">Featured</option>
+                                <option value="premium">Premium</option>
+                              </select>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <button
+                                type="button"
+                                onClick={() => updateListing(l.id, { verified: !l.verified })}
+                                className={`px-2.5 py-1 rounded-full text-xs font-bold cursor-pointer ${
+                                  l.verified
+                                    ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                    : "bg-[#f4f6fa] text-[#6c7791]"
+                                }`}
+                              >
+                                {l.verified ? "Verified" : "Standard"}
+                              </button>
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="inline-flex gap-1.5">
+                                {l.status !== "approved" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateListing(l.id, { status: "approved" })}
+                                    title="Approve"
+                                    className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0f8a5f] hover:bg-[#e8f6ef] grid place-items-center cursor-pointer"
+                                  >
+                                    <Check className="w-4 h-4" />
+                                  </button>
+                                )}
+                                {l.status !== "rejected" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateListing(l.id, { status: "rejected" })}
+                                    title="Reject"
+                                    className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#d92d20] hover:bg-[#fdecea] grid place-items-center cursor-pointer"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openConfigModal(l, null)}
+                                  title="Edit Listing & Seller Configuration"
+                                  className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0b1a33] hover:bg-[#f4f6fa] grid place-items-center cursor-pointer"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteListing(l.id)}
+                                  title="Delete"
+                                  className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#d92d20] hover:bg-[#fdecea] grid place-items-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* USERS & PACKAGES */}
+            {view === "users" && (
+              <div className="space-y-6">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                    Users &amp; Seller Packages
+                  </h1>
+                  <p className="text-sm text-[#6c7791]">
+                    Approve Basic, Featured, and Premium upgrades and manage verified sellers.
+                  </p>
+                </div>
+
+                {/* Pending Package Requests */}
+                {data.packageRequests.filter((r) => r.status === "pending").length > 0 && (
+                  <div className="bg-white border border-[#ffb627] rounded-2xl p-6">
+                    <h2 className="font-bold text-base text-[#0f1d36] mb-3 flex items-center gap-2">
+                      <Package className="w-4 h-4 text-[#b54708]" />
+                      Pending Package Upgrade Requests
+                    </h2>
+                    <div className="divide-y divide-[#e6e8ee] text-sm">
+                      {data.packageRequests
+                        .filter((r) => r.status === "pending")
+                        .map((req) => (
+                          <div
+                            key={req.id}
+                            className="py-3 flex flex-wrap items-center justify-between gap-4"
+                          >
+                            <div>
+                              <b className="text-[#0f1d36]">
+                                {req.businessName || req.userName}
+                              </b>{" "}
+                              <span className="text-xs text-[#6c7791]">
+                                ({req.userEmail} · {req.userPhone})
+                              </span>
+                              <p className="text-xs text-[#3b4863] mt-0.5">
+                                Upgrade: <b className="uppercase">{req.currentTier}</b> →{" "}
+                                <b className="uppercase text-[#0f8a5f]">{req.requestedTier}</b>
+                                {req.paymentMethod ? ` · via ${req.paymentMethod}` : ""}
+                                {req.paymentReference ? ` · Ref: ${req.paymentReference}` : ""}
+                                {req.notes ? ` · "${req.notes}"` : ""}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {req.receiptUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReceiptPreviewUrl(req.receiptUrl)}
+                                  className="px-3 py-2 rounded-xl border border-[#0f8a5f] text-[#0f8a5f] hover:bg-[#e8f6ef] text-xs font-bold cursor-pointer"
+                                >
+                                  View Receipt
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateUser(req.userId, {
+                                    packageTier: req.requestedTier,
+                                    verified: true,
+                                    requestId: req.id,
+                                    requestAction: "approved",
+                                  })
+                                }
+                                className="px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold cursor-pointer"
+                              >
+                                Approve {req.requestedTier.toUpperCase()}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateUser(req.userId, {
+                                    requestId: req.id,
+                                    requestAction: "rejected",
+                                  })
+                                }
+                                className="px-3.5 py-2 rounded-xl border border-[#e6e8ee] text-[#d92d20] text-xs font-bold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-x-auto">
+                  <table className="w-full min-w-[900px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-[#fafbfc] border-b border-[#e6e8ee] text-[11px] uppercase tracking-wider text-[#6c7791]">
+                        <th className="py-3.5 px-4">User / Business</th>
+                        <th className="py-3.5 px-4">Role</th>
+                        <th className="py-3.5 px-4">Package Tier</th>
+                        <th className="py-3.5 px-4">Verified</th>
+                        <th className="py-3.5 px-4">Activity</th>
+                        <th className="py-3.5 px-4 text-right">Edit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e6e8ee] text-sm">
+                      {data.users.map((u) => (
+                        <tr key={u.id} className="hover:bg-[#fafbfc]">
+                          <td className="py-3.5 px-4">
+                            <b className="block text-[#0f1d36]">{u.businessName || u.name}</b>
+                            <span className="text-xs text-[#6c7791]">
+                              {u.email} · {u.phone} · {u.city}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-[#f4f6fa] text-[#0f1d36]">
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <select
+                              value={u.packageTier}
+                              onChange={(e) =>
+                                updateUser(u.id, {
+                                  packageTier: e.target.value as PackageTier,
+                                })
+                              }
+                              className="border border-[#e6e8ee] rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white"
+                            >
+                              <option value="basic">Basic (Free)</option>
+                              <option value="featured">Featured (Rs 1,499)</option>
+                              <option value="premium">Premium (Rs 3,999)</option>
+                            </select>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <button
+                              type="button"
+                              onClick={() => updateUser(u.id, { verified: !u.verified })}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold cursor-pointer ${
+                                u.verified
+                                  ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                  : "bg-[#f4f6fa] text-[#6c7791]"
+                              }`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              {u.verified ? "Verified" : "Unverified"}
+                            </button>
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-[#6c7791]">
+                            {u.role === "buyer" ? (
+                              <span>{u.buyerRevealsCount} seller contacts revealed</span>
+                            ) : (
+                              <span>
+                                {u.listingsCount} listings · {u.sellerLeadsCount} buyer leads
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openConfigModal(null, u)}
+                              title="Edit User Settings"
+                              className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0b1a33] hover:bg-[#f4f6fa] inline-grid place-items-center cursor-pointer"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* COMPLETE EDIT LISTING & USER CONFIGURATION MODAL */}
+      {editModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0b1a33]/65 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={saveCompleteConfig}
+            className="bg-white rounded-3xl max-w-3xl w-full p-6 sm:p-8 my-auto shadow-2xl space-y-6"
+          >
+            <div className="flex items-center justify-between border-b border-[#e6e8ee] pb-4">
+              <div>
+                <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
+                  {editListingId ? "Edit Listing & Seller Configuration" : "Edit User Configuration"}
+                </h2>
+                <p className="text-xs text-[#6c7791]">
+                  Configure complete listing settings and user/seller account permissions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="p-2 rounded-xl hover:bg-[#f7f8fb] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editListingId && (
+              <div className="space-y-4">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f]">
+                  Listing Configuration
+                </h3>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Title</label>
+                    <input
+                      required
+                      value={elTitle}
+                      onChange={(e) => setElTitle(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Category</label>
+                    <select
+                      value={elCat}
+                      onChange={(e) => setElCat(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">City</label>
+                    <select
+                      value={elCity}
+                      onChange={(e) => setElCity(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      {CITIES.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Area</label>
+                    <input
+                      value={elArea}
+                      onChange={(e) => setElArea(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Listing Phone
+                    </label>
+                    <input
+                      required
+                      value={elPhone}
+                      onChange={(e) => setElPhone(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Price (Rs)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={elPrice}
+                      onChange={(e) => setElPrice(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Unit</label>
+                    <input
+                      value={elUnit}
+                      onChange={(e) => setElUnit(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Condition</label>
+                    <select
+                      value={elCond}
+                      onChange={(e) => setElCond(e.target.value as typeof elCond)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="new">New</option>
+                      <option value="used">Used</option>
+                      <option value="service">Service</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Video URL (YouTube / MP4)
+                    </label>
+                    <input
+                      value={elVideoUrl}
+                      onChange={(e) => setElVideoUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Status</label>
+                    <select
+                      value={elStatus}
+                      onChange={(e) => setElStatus(e.target.value as typeof elStatus)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="approved">Approved</option>
+                      <option value="pending">Pending</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Listing Package Tier
+                    </label>
+                    <select
+                      value={elTier}
+                      onChange={(e) => setElTier(e.target.value as PackageTier)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="basic">Basic</option>
+                      <option value="featured">Featured</option>
+                      <option value="premium">Premium</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Description
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={elDesc}
+                      onChange={(e) => setElDesc(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-sm font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={elVerified}
+                      onChange={(e) => setElVerified(e.target.checked)}
+                      className="w-4 h-4 accent-[#0f8a5f]"
+                    />
+                    Listing Verified Badge
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {editUserId && (
+              <div className="space-y-4 pt-4 border-t border-[#e6e8ee]">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0b1a33]">
+                  User / Seller Account Settings
+                </h3>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Full Name</label>
+                    <input
+                      required
+                      value={euName}
+                      onChange={(e) => setEuName(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Business / Store Name
+                    </label>
+                    <input
+                      value={euBizName}
+                      onChange={(e) => setEuBizName(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Email ID</label>
+                    <input
+                      type="email"
+                      required
+                      value={euEmail}
+                      onChange={(e) => setEuEmail(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Account Phone
+                    </label>
+                    <input
+                      required
+                      value={euPhone}
+                      onChange={(e) => setEuPhone(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">City</label>
+                    <select
+                      value={euCity}
+                      onChange={(e) => setEuCity(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      {CITIES.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Role</label>
+                    <select
+                      value={euRole}
+                      onChange={(e) => setEuRole(e.target.value as typeof euRole)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="buyer">Buyer</option>
+                      <option value="seller">Seller</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Account Package Tier
+                    </label>
+                    <select
+                      value={euTier}
+                      onChange={(e) => setEuTier(e.target.value as PackageTier)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="basic">Basic (Free)</option>
+                      <option value="featured">Featured (Rs 1,499)</option>
+                      <option value="premium">Premium (Rs 3,999)</option>
+                    </select>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-sm font-semibold cursor-pointer pt-5">
+                    <input
+                      type="checkbox"
+                      checked={euVerified}
+                      onChange={(e) => setEuVerified(e.target.checked)}
+                      className="w-4 h-4 accent-[#0f8a5f]"
+                    />
+                    Verified Seller Account
+                  </label>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-4 border-t border-[#e6e8ee]">
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-[#e6e8ee] text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingConfig}
+                className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+              >
+                {savingConfig ? "Saving…" : "Save All Settings"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {receiptPreviewUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setReceiptPreviewUrl(null)}
+        >
+          <div
+            className="bg-white rounded-3xl p-4 max-w-xl w-full relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-display text-lg font-extrabold text-[#0f1d36]">
+                Payment Receipt Screenshot
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReceiptPreviewUrl(null)}
+                className="p-1.5 rounded-lg hover:bg-[#f7f8fb] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={receiptPreviewUrl}
+              alt="Payment receipt"
+              className="w-full max-h-[75vh] object-contain rounded-2xl bg-[#f7f8fb]"
+            />
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-[#0b1a33] text-white px-5 py-3 rounded-xl shadow-xl font-semibold text-sm">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

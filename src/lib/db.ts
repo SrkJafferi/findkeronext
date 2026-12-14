@@ -1,0 +1,851 @@
+import crypto from "node:crypto";
+import mysql, { type Pool, type RowDataPacket, type ResultSetHeader } from "mysql2/promise";
+
+declare global {
+  var __fkPool: Pool | undefined;
+  var __fkMigrated: Promise<void> | undefined;
+  var __fkMigratedVersion: string | undefined;
+}
+
+function getPoolConfig(): mysql.PoolOptions {
+  if (process.env.DATABASE_URL) {
+    return {
+      uri: process.env.DATABASE_URL,
+      waitForConnections: true,
+      connectionLimit: 10,
+      maxIdle: 5,
+      idleTimeout: 60000,
+      charset: "utf8mb4",
+    };
+  }
+  return {
+    host: process.env.DB_HOST || "127.0.0.1",
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD ?? "",
+    database: process.env.DB_NAME || "findkero_db",
+    waitForConnections: true,
+    connectionLimit: 10,
+    maxIdle: 5,
+    idleTimeout: 60000,
+    charset: "utf8mb4",
+  };
+}
+
+export function getPool(): Pool {
+  if (!globalThis.__fkPool) {
+    globalThis.__fkPool = mysql.createPool(getPoolConfig());
+  }
+  return globalThis.__fkPool;
+}
+
+function hashPasswordSync(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${derived}`;
+}
+
+interface Migration {
+  id: string;
+  run: (conn: mysql.PoolConnection) => Promise<void>;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    id: "001_initial_schema",
+    run: async (conn) => {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS users (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          name VARCHAR(120) NOT NULL,
+          email VARCHAR(190) NOT NULL UNIQUE,
+          phone VARCHAR(30) NOT NULL,
+          city VARCHAR(80) NOT NULL DEFAULT 'Karachi',
+          role ENUM('buyer', 'seller', 'admin') NOT NULL DEFAULT 'buyer',
+          package_tier ENUM('basic', 'featured', 'premium') NOT NULL DEFAULT 'basic',
+          package_status ENUM('active', 'pending_upgrade') NOT NULL DEFAULT 'active',
+          requested_package ENUM('basic', 'featured', 'premium') NULL,
+          business_name VARCHAR(160) NULL,
+          verified TINYINT(1) NOT NULL DEFAULT 0,
+          password_hash VARCHAR(255) NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_users_role (role),
+          INDEX idx_users_pkg (package_tier)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id VARCHAR(128) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          expires_at DATETIME NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_sessions_user (user_id),
+          INDEX idx_sessions_exp (expires_at),
+          CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS listings (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          seller_id CHAR(36) NOT NULL,
+          title VARCHAR(140) NOT NULL,
+          category VARCHAR(50) NOT NULL,
+          city VARCHAR(80) NOT NULL,
+          area VARCHAR(120) NULL,
+          price BIGINT NULL,
+          unit VARCHAR(60) NULL,
+          item_condition ENUM('new', 'used', 'service') NOT NULL DEFAULT 'new',
+          phone VARCHAR(30) NOT NULL,
+          description TEXT NULL,
+          images_json LONGTEXT NOT NULL,
+          package_tier ENUM('basic', 'featured', 'premium') NOT NULL DEFAULT 'basic',
+          status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+          verified TINYINT(1) NOT NULL DEFAULT 0,
+          rating DECIMAL(3,2) NOT NULL DEFAULT 0.00,
+          reviews_count INT NOT NULL DEFAULT 0,
+          views_count INT NOT NULL DEFAULT 0,
+          is_sample TINYINT(1) NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_listings_browse (status, package_tier, created_at),
+          INDEX idx_listings_cat (category),
+          INDEX idx_listings_city (city),
+          INDEX idx_listings_seller (seller_id),
+          CONSTRAINT fk_listings_seller FOREIGN KEY (seller_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS contact_leads (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          listing_id CHAR(36) NOT NULL,
+          seller_id CHAR(36) NOT NULL,
+          buyer_id CHAR(36) NOT NULL,
+          action_type ENUM('reveal', 'call_click', 'whatsapp_click', 'inquiry') NOT NULL DEFAULT 'reveal',
+          buyer_note VARCHAR(500) NULL,
+          lead_status ENUM('new', 'contacted', 'closed') NOT NULL DEFAULT 'new',
+          admin_note VARCHAR(500) NULL,
+          reveal_count INT NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          last_interaction_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uniq_buyer_listing (buyer_id, listing_id),
+          INDEX idx_leads_seller (seller_id, created_at),
+          INDEX idx_leads_created (created_at),
+          INDEX idx_leads_status (lead_status),
+          CONSTRAINT fk_leads_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+          CONSTRAINT fk_leads_seller FOREIGN KEY (seller_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_leads_buyer FOREIGN KEY (buyer_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS saved_listings (
+          user_id CHAR(36) NOT NULL,
+          listing_id CHAR(36) NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (user_id, listing_id),
+          CONSTRAINT fk_saved_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_saved_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS package_requests (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          requested_tier ENUM('basic', 'featured', 'premium') NOT NULL,
+          payment_reference VARCHAR(160) NULL,
+          notes VARCHAR(400) NULL,
+          status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          reviewed_at DATETIME NULL,
+          INDEX idx_pkg_req_status (status, created_at),
+          CONSTRAINT fk_pkg_req_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    },
+  },
+  {
+    id: "002_seed_initial_data",
+    run: async (conn) => {
+      const [existing] = await conn.query<RowDataPacket[]>("SELECT COUNT(*) AS cnt FROM users");
+      if (Number(existing[0]?.cnt ?? 0) > 0) return;
+
+      const adminId = crypto.randomUUID();
+      const premiumSellerId = crypto.randomUUID();
+      const featuredSellerId = crypto.randomUUID();
+      const basicSellerId = crypto.randomUUID();
+      const buyerId = crypto.randomUUID();
+
+      const adminEmail = process.env.ADMIN_EMAIL || "admin@findkero.com";
+      const adminPassword = process.env.ADMIN_PASSWORD || "Admin@FindKero2026";
+
+      await conn.query(
+        `INSERT INTO users (id, name, email, phone, city, role, package_tier, business_name, verified, password_hash)
+         VALUES
+           (?, 'FindKero Admin', ?, '0300-0000001', 'Karachi', 'admin', 'premium', 'FindKero HQ', 1, ?),
+           (?, 'Hamza Electronics & Mobiles', 'seller.premium@findkero.com', '0321-8451290', 'Lahore', 'seller', 'premium', 'Hamza Tech Hub', 1, ?),
+           (?, 'Zainab Properties & Homes', 'seller.featured@findkero.com', '0300-4192837', 'Karachi', 'seller', 'featured', 'Zainab Associates', 1, ?),
+           (?, 'Usman Home Solutions', 'seller.basic@findkero.com', '0333-5129044', 'Islamabad', 'seller', 'basic', 'Usman Services', 0, ?),
+           (?, 'Bilal Ahmed', 'buyer@findkero.com', '0312-9876543', 'Karachi', 'buyer', 'basic', NULL, 1, ?)`,
+        [
+          adminId,
+          adminEmail,
+          hashPasswordSync(adminPassword),
+          premiumSellerId,
+          hashPasswordSync("Seller@12345"),
+          featuredSellerId,
+          hashPasswordSync("Seller@12345"),
+          basicSellerId,
+          hashPasswordSync("Seller@12345"),
+          buyerId,
+          hashPasswordSync("Buyer@12345"),
+        ]
+      );
+
+      const sampleListings: Array<{
+        sellerId: string;
+        title: string;
+        category: string;
+        city: string;
+        area: string;
+        price: number | null;
+        unit: string | null;
+        condition: "new" | "used" | "service";
+        phone: string;
+        description: string;
+        tier: "basic" | "featured" | "premium";
+        verified: number;
+        rating: number;
+        reviews: number;
+      }> = [
+        {
+          sellerId: premiumSellerId,
+          title: "iPhone 15 Pro Max 256GB PTA Approved",
+          category: "mobiles",
+          city: "Lahore",
+          area: "Hafeez Centre, Gulberg",
+          price: 385000,
+          unit: "Box pack",
+          condition: "new",
+          phone: "0321-8451290",
+          description: "Factory sealed PTA approved iPhone 15 Pro Max Natural Titanium with official warranty and cash-on-delivery inside Lahore.",
+          tier: "premium",
+          verified: 1,
+          rating: 4.9,
+          reviews: 64,
+        },
+        {
+          sellerId: premiumSellerId,
+          title: "MacBook Pro M3 14-inch (16GB / 512GB)",
+          category: "electronics",
+          city: "Lahore",
+          area: "Gulberg III",
+          price: 445000,
+          unit: "With warranty",
+          condition: "new",
+          phone: "0321-8451290",
+          description: "Brand new Apple MacBook Pro M3 Space Black. Ideal for developers, designers, and video editors. 1-year international warranty.",
+          tier: "premium",
+          verified: 1,
+          rating: 4.8,
+          reviews: 39,
+        },
+        {
+          sellerId: premiumSellerId,
+          title: "Samsung Galaxy S24 Ultra 512GB Official PTA",
+          category: "mobiles",
+          city: "Karachi",
+          area: "Saddar Mobile Market",
+          price: 335000,
+          unit: "Dual SIM",
+          condition: "new",
+          phone: "0321-8451290",
+          description: "Official Samsung Pakistan warranty, S-Pen included, zero scratches, unopened box.",
+          tier: "premium",
+          verified: 1,
+          rating: 4.8,
+          reviews: 52,
+        },
+        {
+          sellerId: premiumSellerId,
+          title: "Haier 1.5 Ton DC Inverter AC (T3 Compressor)",
+          category: "electronics",
+          city: "Hyderabad",
+          area: "Qasimabad",
+          price: 165000,
+          unit: "Free delivery",
+          condition: "new",
+          phone: "0321-8451290",
+          description: "Energy-saving full DC inverter AC built for extreme summer heat with 10-year compressor warranty.",
+          tier: "premium",
+          verified: 1,
+          rating: 4.7,
+          reviews: 41,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "5 Marla Modern Brand New House for Sale",
+          category: "property",
+          city: "Lahore",
+          area: "Bahria Town Sector C",
+          price: 19500000,
+          unit: "3 Bedrooms",
+          condition: "new",
+          phone: "0300-4192837",
+          description: "Brand new designer 5 marla house, 3 spacious bedrooms with attached baths, solid wood doors, and tiled car porch.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.6,
+          reviews: 18,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "2 Bed Luxury Apartment for Rent",
+          category: "property",
+          city: "Karachi",
+          area: "DHA Phase 6",
+          price: 85000,
+          unit: "/month",
+          condition: "service",
+          phone: "0300-4192837",
+          description: "2 bedrooms, 2 bathrooms, standby generator, dedicated basement parking, and 24/7 security.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.5,
+          reviews: 27,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "Toyota Corolla Altis 1.6 Automatic 2020",
+          category: "cars",
+          city: "Rawalpindi",
+          area: "Bahria Phase 7",
+          price: 5150000,
+          unit: "58,000 km",
+          condition: "used",
+          phone: "0300-4192837",
+          description: "First owner, bumper-to-bumper genuine paint, complete Toyota service history, token taxes paid up to date.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.7,
+          reviews: 15,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "Suzuki Alto VXR AGS 2022",
+          category: "cars",
+          city: "Faisalabad",
+          area: "D Ground",
+          price: 2450000,
+          unit: "31,000 km",
+          condition: "used",
+          phone: "0300-4192837",
+          description: "Single-hand home-used car, immaculate interior, biometric on the spot.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.5,
+          reviews: 22,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "Noor Bridal & Festive Couture Collection",
+          category: "fashion",
+          city: "Lahore",
+          area: "Liberty Market",
+          price: 95000,
+          unit: "Custom fit",
+          condition: "new",
+          phone: "0300-4192837",
+          description: "Hand-embellished bridal and walima outfits tailored to your measurements with nationwide delivery.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.6,
+          reviews: 140,
+        },
+        {
+          sellerId: featuredSellerId,
+          title: "Royal Marquee & Event Catering Package",
+          category: "events",
+          city: "Multan",
+          area: "Bosan Road",
+          price: 1200,
+          unit: "per head",
+          condition: "service",
+          phone: "0300-4192837",
+          description: "Air-conditioned hall for up to 500 guests with live BBQ, decor, and valet parking.",
+          tier: "featured",
+          verified: 1,
+          rating: 4.4,
+          reviews: 85,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Bright Spark Solar & Home Electrician",
+          category: "services",
+          city: "Islamabad",
+          area: "G-11 Markaz",
+          price: 800,
+          unit: "per visit",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "Licensed technician for house wiring, UPS inverter setup, solar panel cleaning, and fault diagnostics.",
+          tier: "basic",
+          verified: 0,
+          rating: 4.4,
+          reviews: 61,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Al-Madina Fresh Grocery & Kiryana Mart",
+          category: "shops",
+          city: "Karachi",
+          area: "Gulshan-e-Iqbal Block 13",
+          price: 500,
+          unit: "min order",
+          condition: "new",
+          phone: "0333-5129044",
+          description: "Daily groceries, organic flour, spices, and fresh dairy delivered in 45 minutes.",
+          tier: "basic",
+          verified: 1,
+          rating: 4.5,
+          reviews: 212,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Student Biryani & Karahi Family Deal",
+          category: "food",
+          city: "Karachi",
+          area: "Saddar",
+          price: 1650,
+          unit: "4 persons",
+          condition: "new",
+          phone: "0333-5129044",
+          description: "Authentic Karachi chicken biryani family bucket with raita, salad, and seekh kabab platter.",
+          tier: "basic",
+          verified: 1,
+          rating: 4.7,
+          reviews: 390,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Dr. Ayesha Khan — Child Specialist (Paeds)",
+          category: "health",
+          city: "Karachi",
+          area: "North Nazimabad",
+          price: 2500,
+          unit: "consultation",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "FCPS Paediatrician with 12 years experience. Evening clinic 5 PM to 9 PM Mon–Sat.",
+          tier: "basic",
+          verified: 1,
+          rating: 4.8,
+          reviews: 310,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "O/A Level Maths & Physics Home Tutor",
+          category: "education",
+          city: "Rawalpindi",
+          area: "Chaklala Scheme III",
+          price: 15000,
+          unit: "/month",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "Experienced STEM tutor covering Cambridge O/A Levels, FSc, and NUST NET preparation.",
+          tier: "basic",
+          verified: 1,
+          rating: 4.7,
+          reviews: 54,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Full-Stack Next.js & UI Designer (Remote)",
+          category: "jobs",
+          city: "Islamabad",
+          area: "Blue Area",
+          price: 120000,
+          unit: "/month",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "Hiring a React/Next.js developer for a growing SaaS team. Flexible remote hours and annual bonus.",
+          tier: "basic",
+          verified: 1,
+          rating: 4.3,
+          reviews: 8,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Lens & Light Wedding Photography Studio",
+          category: "events",
+          city: "Peshawar",
+          area: "Hayatabad Phase 3",
+          price: 45000,
+          unit: "event package",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "4K cinematic coverage, drone shots, and luxury photo album for weddings and corporate events.",
+          tier: "basic",
+          verified: 0,
+          rating: 4.6,
+          reviews: 39,
+        },
+        {
+          sellerId: basicSellerId,
+          title: "Quick Fix Plumbing & Geyser Service",
+          category: "services",
+          city: "Lahore",
+          area: "Johar Town",
+          price: 900,
+          unit: "visit",
+          condition: "service",
+          phone: "0333-5129044",
+          description: "24/7 emergency leak repair, water motor installation, and instant geyser servicing.",
+          tier: "basic",
+          verified: 0,
+          rating: 4.3,
+          reviews: 88,
+        },
+      ];
+
+      let firstListingId = "";
+      for (let i = 0; i < sampleListings.length; i++) {
+        const item = sampleListings[i];
+        const listingId = crypto.randomUUID();
+        if (i === 0) firstListingId = listingId;
+        await conn.query(
+          `INSERT INTO listings
+            (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, package_tier, status, verified, rating, reviews_count, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, 'approved', ?, ?, ?, 1)`,
+          [
+            listingId,
+            item.sellerId,
+            item.title,
+            item.category,
+            item.city,
+            item.area,
+            item.price,
+            item.unit,
+            item.condition,
+            item.phone,
+            item.description,
+            item.tier,
+            item.verified,
+            item.rating,
+            item.reviews,
+          ]
+        );
+      }
+
+      if (firstListingId) {
+        await conn.query(
+          `INSERT INTO contact_leads (id, listing_id, seller_id, buyer_id, action_type, buyer_note, lead_status)
+           VALUES (?, ?, ?, ?, 'reveal', 'Interested in PTA approved 256GB Natural Titanium.', 'new')`,
+          [crypto.randomUUID(), firstListingId, premiumSellerId, buyerId]
+        );
+      }
+    },
+  },
+  {
+    id: "003_reviews_video_and_media",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS video_url VARCHAR(500) NULL AFTER images_json"
+      );
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS listing_reviews (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          listing_id CHAR(36) NOT NULL,
+          user_id CHAR(36) NULL,
+          reviewer_name VARCHAR(120) NOT NULL,
+          rating TINYINT NOT NULL,
+          comment TEXT NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_reviews_listing (listing_id, created_at),
+          CONSTRAINT fk_reviews_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+          CONSTRAINT fk_reviews_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      const mediaMap: Record<string, { images: string[]; videoUrl?: string }> = {
+        "iPhone 15 Pro Max 256GB PTA Approved": {
+          images: ["/demo-products/iphone-15-pro-1.jpg", "/demo-products/iphone-15-pro-2.jpg"],
+          videoUrl: "https://www.youtube.com/watch?v=xqyUdNxWazA",
+        },
+        "MacBook Pro M3 14-inch (16GB / 512GB)": {
+          images: ["/demo-products/macbook-pro-1.jpg", "/demo-products/macbook-pro-2.jpg"],
+          videoUrl: "https://www.youtube.com/watch?v=0pg_Y41WAaE",
+        },
+        "Samsung Galaxy S24 Ultra 512GB Official PTA": {
+          images: ["/demo-products/samsung-s24-1.jpg", "/demo-products/samsung-s24-2.jpg"],
+        },
+        "Haier 1.5 Ton DC Inverter AC (T3 Compressor)": {
+          images: ["/demo-products/inverter-ac-1.jpg"],
+        },
+        "5 Marla Modern Brand New House for Sale": {
+          images: ["/demo-products/house-5marla-1.jpg", "/demo-products/house-5marla-2.jpg"],
+        },
+        "2 Bed Luxury Apartment for Rent": {
+          images: ["/demo-products/apartment-dha-1.jpg", "/demo-products/apartment-dha-2.jpg"],
+        },
+        "Toyota Corolla Altis 1.6 Automatic 2020": {
+          images: ["/demo-products/corolla-2020-1.jpg", "/demo-products/corolla-2020-2.jpg"],
+        },
+        "Suzuki Alto VXR AGS 2022": {
+          images: ["/demo-products/alto-2022-1.jpg"],
+        },
+        "Noor Bridal & Festive Couture Collection": {
+          images: ["/demo-products/bridal-couture-1.jpg"],
+        },
+        "Royal Marquee & Event Catering Package": {
+          images: ["/demo-products/marquee-catering-1.jpg"],
+        },
+        "Bright Spark Solar & Home Electrician": {
+          images: ["/demo-products/solar-electric-1.jpg"],
+        },
+        "Al-Madina Fresh Grocery & Kiryana Mart": {
+          images: ["/demo-products/grocery-mart-1.jpg"],
+        },
+        "Student Biryani & Karahi Family Deal": {
+          images: ["/demo-products/biryani-deal-1.jpg"],
+        },
+        "Dr. Ayesha Khan — Child Specialist (Paeds)": {
+          images: ["/demo-products/clinic-paeds-1.jpg"],
+        },
+        "O/A Level Maths & Physics Home Tutor": {
+          images: ["/demo-products/maths-tutor-1.jpg"],
+        },
+        "Full-Stack Next.js & UI Designer (Remote)": {
+          images: ["/demo-products/remote-dev-job-1.jpg"],
+        },
+        "Lens & Light Wedding Photography Studio": {
+          images: ["/demo-products/wedding-photo-1.jpg"],
+        },
+        "Quick Fix Plumbing & Geyser Service": {
+          images: ["/demo-products/plumbing-service-1.jpg"],
+        },
+      };
+
+      const [listingRows] = await conn.query<RowDataPacket[]>(
+        "SELECT id, title, category FROM listings"
+      );
+
+      const sampleReviewsPool = [
+        { name: "Ahmed Raza", rating: 5, comment: "Genuine product and exact condition as described. Smooth deal!" },
+        { name: "Sana Tariq", rating: 5, comment: "Very responsive seller, quick reply on WhatsApp and fair price." },
+        { name: "Usman Farooq", rating: 4, comment: "Good quality and reliable service. Would recommend to others." },
+        { name: "Ayesha Siddiqui", rating: 5, comment: "Verified listing, had a great experience dealing directly." },
+      ];
+
+      for (let idx = 0; idx < listingRows.length; idx++) {
+        const row = listingRows[idx];
+        const title = String(row.title);
+        const media = mediaMap[title];
+        if (media) {
+          await conn.query(
+            "UPDATE listings SET images_json = ?, video_url = COALESCE(video_url, ?) WHERE id = ?",
+            [JSON.stringify(media.images), media.videoUrl ?? null, row.id]
+          );
+        }
+
+        const [revCountRows] = await conn.query<RowDataPacket[]>(
+          "SELECT COUNT(*) AS cnt FROM listing_reviews WHERE listing_id = ?",
+          [row.id]
+        );
+        if (Number(revCountRows[0]?.cnt ?? 0) === 0) {
+          const r1 = sampleReviewsPool[idx % sampleReviewsPool.length];
+          const r2 = sampleReviewsPool[(idx + 1) % sampleReviewsPool.length];
+          await conn.query(
+            `INSERT INTO listing_reviews (id, listing_id, reviewer_name, rating, comment)
+             VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)`,
+            [
+              crypto.randomUUID(),
+              row.id,
+              r1.name,
+              r1.rating,
+              r1.comment,
+              crypto.randomUUID(),
+              row.id,
+              r2.name,
+              r2.rating,
+              r2.comment,
+            ]
+          );
+        }
+      }
+    },
+  },
+  {
+    id: "004_extra_listings_and_premium_carousel",
+    run: async (conn) => {
+      const [sellerRows] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM users WHERE role = 'seller' AND package_tier = 'premium' LIMIT 1"
+      );
+      const [fallbackRows] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM users WHERE role IN ('seller', 'admin') LIMIT 1"
+      );
+      const sellerId = String(sellerRows[0]?.id || fallbackRows[0]?.id || "");
+      if (!sellerId) return;
+
+      const extraListings = [
+        {
+          title: "Apple Watch Ultra 2 Titanium GPS + Cellular",
+          category: "electronics",
+          city: "Islamabad",
+          area: "F-7 Markaz",
+          price: 225000,
+          unit: "Box pack",
+          condition: "new",
+          phone: "0321-8451290",
+          description:
+            "49mm Aerospace Titanium case with Alpine Loop, 36-hour battery life, dual-frequency GPS, and 1-year Apple warranty.",
+          images: ["/demo-products/smartwatch-1.jpg"],
+          rating: 4.9,
+          reviews: 28,
+        },
+        {
+          title: "RTX 4070 Custom Gaming & Workstation PC",
+          category: "electronics",
+          city: "Karachi",
+          area: "Naz Plaza, Saddar",
+          price: 365000,
+          unit: "Complete build",
+          condition: "new",
+          phone: "0321-8451290",
+          description:
+            "Intel Core i7 14th Gen, RTX 4070 12GB, 32GB DDR5 RAM, 1TB NVMe Gen4 SSD, liquid cooled with 2-year local warranty.",
+          images: ["/demo-products/gaming-pc-1.jpg"],
+          rating: 4.8,
+          reviews: 19,
+        },
+      ];
+
+      for (const item of extraListings) {
+        const [exists] = await conn.query<RowDataPacket[]>(
+          "SELECT id FROM listings WHERE title = ? LIMIT 1",
+          [item.title]
+        );
+        if (exists.length > 0) continue;
+
+        const id = crypto.randomUUID();
+        await conn.query(
+          `INSERT INTO listings
+            (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, package_tier, status, verified, rating, reviews_count, is_sample)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'premium', 'approved', 1, ?, ?, 1)`,
+          [
+            id,
+            sellerId,
+            item.title,
+            item.category,
+            item.city,
+            item.area,
+            item.price,
+            item.unit,
+            item.condition,
+            item.phone,
+            item.description,
+            JSON.stringify(item.images),
+            item.rating,
+            item.reviews,
+          ]
+        );
+
+        await conn.query(
+          `INSERT INTO listing_reviews (id, listing_id, reviewer_name, rating, comment)
+           VALUES (?, ?, 'Hassan Raza', 5, 'Brand new sealed unit, tested on the spot. Highly recommended!'),
+                  (?, ?, 'Zainab Malik', 5, 'Great build quality and genuine warranty from the seller.')`,
+          [crypto.randomUUID(), id, crypto.randomUUID(), id]
+        );
+      }
+
+      // Promote 2 flagship listings to Premium so Premium Spotlight has 8 products total
+      await conn.query(
+        `UPDATE listings
+         SET package_tier = 'premium', verified = 1
+         WHERE title IN (
+           '5 Marla Modern Brand New House for Sale',
+           'Toyota Corolla Altis 1.6 Automatic 2020'
+         )`
+      );
+    },
+  },
+  {
+    id: "005_package_receipts",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE package_requests ADD COLUMN IF NOT EXISTS payment_method VARCHAR(60) NULL AFTER requested_tier"
+      );
+      await conn.query(
+        "ALTER TABLE package_requests ADD COLUMN IF NOT EXISTS receipt_url VARCHAR(500) NULL AFTER payment_reference"
+      );
+    },
+  },
+];
+
+async function runMigrations(): Promise<void> {
+  const pool = getPool();
+  const conn = await pool.getConnection();
+  try {
+    await conn.query("SELECT GET_LOCK('findkero_migrations_v1', 20)");
+    try {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          id VARCHAR(64) NOT NULL PRIMARY KEY,
+          applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      const [appliedRows] = await conn.query<RowDataPacket[]>("SELECT id FROM schema_migrations");
+      const applied = new Set(appliedRows.map((r) => String(r.id)));
+
+      for (const migration of MIGRATIONS) {
+        if (applied.has(migration.id)) continue;
+        await migration.run(conn);
+        await conn.query("INSERT INTO schema_migrations (id) VALUES (?)", [migration.id]);
+      }
+    } finally {
+      await conn.query("SELECT RELEASE_LOCK('findkero_migrations_v1')");
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+export async function ensureDb(): Promise<Pool> {
+  const latestVersion = MIGRATIONS[MIGRATIONS.length - 1]?.id;
+  if (!globalThis.__fkMigrated || globalThis.__fkMigratedVersion !== latestVersion) {
+    globalThis.__fkMigratedVersion = latestVersion;
+    globalThis.__fkMigrated = runMigrations().catch((err) => {
+      globalThis.__fkMigrated = undefined;
+      globalThis.__fkMigratedVersion = undefined;
+      throw err;
+    });
+  }
+  await globalThis.__fkMigrated;
+  return getPool();
+}
+
+export async function dbQuery<T extends RowDataPacket[]>(
+  sql: string,
+  params: unknown[] = []
+): Promise<T> {
+  const pool = await ensureDb();
+  const [rows] = await pool.query<T>(sql, params as Parameters<Pool["query"]>[1]);
+  return rows;
+}
+
+export async function dbExecute(
+  sql: string,
+  params: unknown[] = []
+): Promise<ResultSetHeader> {
+  const pool = await ensureDb();
+  const [result] = await pool.execute<ResultSetHeader>(
+    sql,
+    params as Parameters<Pool["execute"]>[1]
+  );
+  return result;
+}

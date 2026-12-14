@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+:root {
+  --navy: #0b1a33;
+  --navy2: #13264a;
+  --ink: #0f1d36;
+  --ink2: #3b4863;
+  --muted: #6c7791;
+  --line: #e6e8ee;
+  --bg: #f7f8fb;
+  --card: #ffffff;
+  --brand: #0f8a5f;
+  --brand2: #13a873;
+  --brand-d: #0a6b49;
+  --sun: #ffb627;
+  --soft: #e8f6ef;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: var(--font-bricolage), system-ui, sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.hero-grid-bg {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+@keyframes floatBob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+.animate-bob {
+  animation: floatBob 6s ease-in-out infinite;
+}
+
+.animate-bob-delay-2 {
+  animation: floatBob 6s ease-in-out infinite;
+  animation-delay: -2s;
+}
+
+.animate-bob-delay-4 {
+  animation: floatBob 6s ease-in-out infinite;
+  animation-delay: -4s;
+}

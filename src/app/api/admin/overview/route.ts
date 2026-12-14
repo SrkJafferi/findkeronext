@@ -1,0 +1,124 @@
+import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2/promise";
+import { getCurrentUser } from "@/lib/auth";
+import { dbQuery } from "@/lib/db";
+import { serializeListing } from "@/lib/listings";
+
+export async function GET() {
+  try {
+    const user = await getCurrentUser();
+    if (!user || user.role !== "admin") {
+      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    }
+
+    const listingsRows = await dbQuery<RowDataPacket[]>(
+      `SELECT l.*, u.name AS seller_name, u.email AS seller_email, u.business_name AS seller_business_name
+       FROM listings l
+       JOIN users u ON u.id = l.seller_id
+       ORDER BY l.created_at DESC
+       LIMIT 1000`
+    );
+
+    const leadsRows = await dbQuery<RowDataPacket[]>(
+      `SELECT cl.*,
+              l.title AS listing_title, l.category AS listing_category, l.city AS listing_city,
+              l.price AS listing_price, l.package_tier AS listing_package,
+              b.name AS buyer_name, b.email AS buyer_email, b.phone AS buyer_phone, b.city AS buyer_city,
+              s.name AS seller_name, s.business_name AS seller_business_name, s.email AS seller_email, s.phone AS seller_phone
+       FROM contact_leads cl
+       JOIN listings l ON l.id = cl.listing_id
+       JOIN users b ON b.id = cl.buyer_id
+       JOIN users s ON s.id = cl.seller_id
+       ORDER BY cl.last_interaction_at DESC
+       LIMIT 500`
+    );
+
+    const usersRows = await dbQuery<RowDataPacket[]>(
+      `SELECT u.id, u.name, u.email, u.phone, u.city, u.role, u.package_tier,
+              u.package_status, u.requested_package, u.business_name, u.verified, u.created_at,
+              (SELECT COUNT(*) FROM listings l WHERE l.seller_id = u.id) AS listings_count,
+              (SELECT COUNT(*) FROM contact_leads cl WHERE cl.buyer_id = u.id) AS buyer_reveals_count,
+              (SELECT COUNT(*) FROM contact_leads cl WHERE cl.seller_id = u.id) AS seller_leads_count
+       FROM users u
+       ORDER BY u.created_at DESC
+       LIMIT 500`
+    );
+
+    const packageRequestsRows = await dbQuery<RowDataPacket[]>(
+      `SELECT pr.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
+              u.business_name, u.package_tier AS current_tier
+       FROM package_requests pr
+       JOIN users u ON u.id = pr.user_id
+       ORDER BY FIELD(pr.status, 'pending', 'approved', 'rejected'), pr.created_at DESC
+       LIMIT 200`
+    );
+
+    return NextResponse.json({
+      listings: listingsRows.map((r) => serializeListing(r as never, true, true)),
+      leads: leadsRows.map((r) => ({
+        id: String(r.id),
+        listingId: String(r.listing_id),
+        listingTitle: String(r.listing_title),
+        listingCategory: String(r.listing_category),
+        listingCity: String(r.listing_city),
+        listingPrice: r.listing_price == null ? null : Number(r.listing_price),
+        listingPackage: String(r.listing_package),
+        buyerId: String(r.buyer_id),
+        buyerName: String(r.buyer_name),
+        buyerEmail: String(r.buyer_email),
+        buyerPhone: String(r.buyer_phone),
+        buyerCity: String(r.buyer_city),
+        sellerId: String(r.seller_id),
+        sellerName: String(r.seller_business_name || r.seller_name),
+        sellerEmail: String(r.seller_email),
+        sellerPhone: String(r.seller_phone),
+        actionType: String(r.action_type),
+        buyerNote: r.buyer_note ? String(r.buyer_note) : null,
+        leadStatus: String(r.lead_status),
+        adminNote: r.admin_note ? String(r.admin_note) : null,
+        revealCount: Number(r.reveal_count),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        lastInteractionAt:
+          r.last_interaction_at instanceof Date
+            ? r.last_interaction_at.toISOString()
+            : String(r.last_interaction_at),
+      })),
+      users: usersRows.map((r) => ({
+        id: String(r.id),
+        name: String(r.name),
+        email: String(r.email),
+        phone: String(r.phone),
+        city: String(r.city),
+        role: String(r.role),
+        packageTier: String(r.package_tier),
+        packageStatus: String(r.package_status),
+        requestedPackage: r.requested_package ? String(r.requested_package) : null,
+        businessName: r.business_name ? String(r.business_name) : null,
+        verified: Boolean(r.verified),
+        listingsCount: Number(r.listings_count),
+        buyerRevealsCount: Number(r.buyer_reveals_count),
+        sellerLeadsCount: Number(r.seller_leads_count),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+      packageRequests: packageRequestsRows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        userName: String(r.user_name),
+        userEmail: String(r.user_email),
+        userPhone: String(r.user_phone),
+        businessName: r.business_name ? String(r.business_name) : null,
+        currentTier: String(r.current_tier),
+        requestedTier: String(r.requested_tier),
+        paymentMethod: r.payment_method ? String(r.payment_method) : null,
+        paymentReference: r.payment_reference ? String(r.payment_reference) : null,
+        receiptUrl: r.receipt_url ? String(r.receipt_url) : null,
+        notes: r.notes ? String(r.notes) : null,
+        status: String(r.status),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+    });
+  } catch (error) {
+    console.error("GET /api/admin/overview error:", error);
+    return NextResponse.json({ error: "Could not load admin dashboard." }, { status: 500 });
+  }
+}

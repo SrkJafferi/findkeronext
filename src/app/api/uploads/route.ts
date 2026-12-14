@@ -1,0 +1,48 @@
+import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { saveListingImage, saveListingVideo, saveReceiptImage } from "@/lib/uploads";
+
+export async function POST(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (user.role === "buyer") {
+      return NextResponse.json({ error: "Only sellers can upload listing media." }, { status: 403 });
+    }
+
+    const formData = await req.formData();
+    const receiptFile = formData.get("receipt");
+    if (receiptFile instanceof File) {
+      const receiptUrl = await saveReceiptImage(receiptFile);
+      return NextResponse.json({ receiptUrl }, { status: 201 });
+    }
+
+    const videoFile = formData.get("video");
+    if (videoFile instanceof File) {
+      const videoUrl = await saveListingVideo(videoFile);
+      return NextResponse.json({ videoUrl }, { status: 201 });
+    }
+
+    const files = formData.getAll("files").filter((f): f is File => f instanceof File);
+    if (files.length === 0) {
+      return NextResponse.json({ error: "No media files received." }, { status: 400 });
+    }
+    if (files.length > 6) {
+      return NextResponse.json({ error: "Maximum 6 photos allowed at once." }, { status: 400 });
+    }
+
+    const urls: string[] = [];
+    for (const file of files) {
+      urls.push(await saveListingImage(file));
+    }
+
+    return NextResponse.json({ urls }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Upload failed." },
+      { status: 400 }
+    );
+  }
+}
