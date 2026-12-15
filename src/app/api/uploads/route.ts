@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
-import { saveListingImage, saveListingVideo, saveReceiptImage } from "@/lib/uploads";
+import {
+  saveListingImage,
+  saveListingVideo,
+  saveReceiptImage,
+  saveStoreLogo,
+} from "@/lib/uploads";
 
 export async function POST(req: Request) {
   try {
@@ -19,6 +24,12 @@ export async function POST(req: Request) {
     }
 
     const formData = await req.formData();
+    const logoFile = formData.get("logo");
+    if (logoFile instanceof File) {
+      const logoUrl = await saveStoreLogo(logoFile);
+      return NextResponse.json({ logoUrl }, { status: 201 });
+    }
+
     const receiptFile = formData.get("receipt");
     if (receiptFile instanceof File) {
       const receiptUrl = await saveReceiptImage(receiptFile);

@@ -4,6 +4,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { REPORT_REASONS } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { notifyAdmins } from "@/lib/notifications";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 export async function POST(
@@ -39,11 +40,12 @@ export async function POST(
       return NextResponse.json({ error: "Please select a valid reason." }, { status: 400 });
     }
 
-    const listingRows = await dbQuery<RowDataPacket[]>(
-      "SELECT id FROM listings WHERE id = ? LIMIT 1",
+    const listingRows = await dbQuery<(RowDataPacket & { id: string; title: string })[]>(
+      "SELECT id, title FROM listings WHERE id = ? LIMIT 1",
       [id]
     );
-    if (!listingRows.length) {
+    const listing = listingRows[0];
+    if (!listing) {
       return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
 
@@ -63,6 +65,13 @@ export async function POST(
        VALUES (?, ?, ?, ?, ?)`,
       [crypto.randomUUID(), id, user.id, reason, details]
     );
+
+    await notifyAdmins({
+      type: "listing",
+      title: "New listing reported",
+      message: `${user.name} reported "${listing.title}" for ${reason}.`,
+      link: "/admin",
+    });
 
     return NextResponse.json(
       { ok: true, message: "Report submitted. Our moderation team will review this listing." },

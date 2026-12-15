@@ -1121,6 +1121,204 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: "009_stores_packages_notifications",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS store_slug VARCHAR(160) NULL AFTER business_name"
+      );
+      await conn.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS logo_url VARCHAR(500) NULL AFTER store_slug");
+      await conn.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS about TEXT NULL AFTER logo_url");
+      await conn.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS address VARCHAR(255) NULL AFTER about");
+      await conn.query(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS opening_hours VARCHAR(160) NULL AFTER address"
+      );
+      await conn.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS map_url VARCHAR(500) NULL AFTER opening_hours");
+      await conn.query(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS package_started_at DATETIME NULL AFTER package_status"
+      );
+      await conn.query(
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS package_expires_at DATETIME NULL AFTER package_started_at"
+      );
+
+      const [slugIdx] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = 'users' AND index_name = 'uniq_users_store_slug'
+         LIMIT 1`
+      );
+      if (slugIdx.length === 0) {
+        await conn.query("ALTER TABLE users ADD UNIQUE KEY uniq_users_store_slug (store_slug)");
+      }
+
+      await conn.query(
+        "ALTER TABLE listings MODIFY COLUMN status ENUM('pending', 'approved', 'rejected', 'sold') NOT NULL DEFAULT 'pending'"
+      );
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS sold_at DATETIME NULL AFTER status"
+      );
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS package_invoices (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          invoice_no VARCHAR(40) NOT NULL UNIQUE,
+          user_id CHAR(36) NOT NULL,
+          request_id CHAR(36) NULL,
+          package_tier ENUM('basic', 'featured', 'premium') NOT NULL,
+          amount BIGINT NOT NULL DEFAULT 0,
+          payment_method VARCHAR(60) NULL,
+          payment_reference VARCHAR(160) NULL,
+          period_start DATETIME NOT NULL,
+          period_end DATETIME NOT NULL,
+          status ENUM('paid', 'pending', 'void') NOT NULL DEFAULT 'paid',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_invoices_user (user_id, created_at),
+          CONSTRAINT fk_invoices_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS notifications (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          type VARCHAR(40) NOT NULL DEFAULT 'system',
+          title VARCHAR(180) NOT NULL,
+          message VARCHAR(500) NOT NULL,
+          link VARCHAR(300) NULL,
+          is_read TINYINT(1) NOT NULL DEFAULT 0,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_notifications_user (user_id, is_read, created_at),
+          CONSTRAINT fk_notifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      const slugify = (input: string) =>
+        input
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 80) || "store";
+
+      const [sellerRows] = await conn.query<
+        (RowDataPacket & { id: string; name: string; business_name: string | null; city: string })[]
+      >(
+        "SELECT id, name, business_name, city FROM users WHERE role IN ('seller', 'admin') AND store_slug IS NULL"
+      );
+      const [existingSlugRows] = await conn.query<(RowDataPacket & { store_slug: string })[]>(
+        "SELECT store_slug FROM users WHERE store_slug IS NOT NULL"
+      );
+      const usedSlugs = new Set(existingSlugRows.map((r) => String(r.store_slug)));
+      for (const seller of sellerRows) {
+        const base = slugify(seller.business_name || seller.name);
+        let slug = base;
+        let suffix = 2;
+        while (usedSlugs.has(slug)) {
+          slug = `${base.slice(0, 74)}-${suffix}`;
+          suffix += 1;
+        }
+        usedSlugs.add(slug);
+        await conn.query(
+          "UPDATE users SET store_slug = ?, address = COALESCE(address, ?) WHERE id = ?",
+          [slug, `${seller.city}, Pakistan`, seller.id]
+        );
+      }
+
+      const storeProfiles: Record<
+        string,
+        { about: string; address: string; openingHours: string | null; logoUrl: string | null }
+      > = {
+        "amanatashield@gmail.com": {
+          about:
+            "Amanat Shield Maker is a Rawalpindi Cantt based awards and custom gifts workshop. We create medals, name plates, handicrafts, awards, trophies, brass and steel etching, screen printing, crystal shields, plastic shields, laser engraving, molding badges, key chains, wooden and metal mugs, and custom T-shirts.",
+          address: "416 E Chota Babu, Saddar, Rawalpindi Cantt",
+          openingHours: null,
+          logoUrl: "/amanat-shield/logo.jpg",
+        },
+        "seller.premium@findkero.com": {
+          about:
+            "Hamza Tech Hub is a premium electronics and mobile store in Lahore offering PTA approved smartphones, laptops, smartwatches, gaming PCs, and home appliances with official warranty.",
+          address: "Hafeez Centre, Gulberg, Lahore",
+          openingHours: "Mon - Sat, 11:00 AM - 9:00 PM",
+          logoUrl: null,
+        },
+        "seller.featured@findkero.com": {
+          about:
+            "Zainab Associates helps families and investors buy, sell, and rent homes, apartments, and vehicles across Karachi, Lahore, Rawalpindi, and Faisalabad with verified documentation support.",
+          address: "DHA Phase 6, Karachi",
+          openingHours: "Mon - Sat, 10:00 AM - 7:00 PM",
+          logoUrl: null,
+        },
+        "seller.basic@findkero.com": {
+          about:
+            "Usman Services provides trusted home services, grocery delivery, food deals, tutoring, and local business listings across Islamabad and Rawalpindi.",
+          address: "G-11 Markaz, Islamabad",
+          openingHours: "Mon - Sat, 9:00 AM - 8:00 PM",
+          logoUrl: null,
+        },
+      };
+      for (const [email, profile] of Object.entries(storeProfiles)) {
+        await conn.query(
+          `UPDATE users
+           SET about = COALESCE(about, ?),
+               address = COALESCE(?, address),
+               opening_hours = COALESCE(opening_hours, ?),
+               logo_url = COALESCE(logo_url, ?)
+           WHERE email = ?`,
+          [profile.about, profile.address, profile.openingHours, profile.logoUrl, email]
+        );
+      }
+
+      const prices: Record<string, number> = { featured: 1499, premium: 3999 };
+      const [paidSellers] = await conn.query<
+        (RowDataPacket & {
+          id: string;
+          package_tier: string;
+          package_started_at: Date | null;
+          package_expires_at: Date | null;
+        })[]
+      >(
+        "SELECT id, package_tier, package_started_at, package_expires_at FROM users WHERE role = 'seller' AND package_tier IN ('featured', 'premium')"
+      );
+      const now = Date.now();
+      let invoiceCounter = 1;
+      const year = new Date().getFullYear();
+      for (const seller of paidSellers) {
+        const start = seller.package_started_at
+          ? new Date(seller.package_started_at)
+          : new Date(now - 5 * 86400000);
+        const end = seller.package_expires_at
+          ? new Date(seller.package_expires_at)
+          : new Date(start.getTime() + 30 * 86400000);
+        if (!seller.package_started_at || !seller.package_expires_at) {
+          await conn.query(
+            "UPDATE users SET package_started_at = ?, package_expires_at = ? WHERE id = ?",
+            [start, end, seller.id]
+          );
+        }
+        const [existingInv] = await conn.query<RowDataPacket[]>(
+          "SELECT id FROM package_invoices WHERE user_id = ? LIMIT 1",
+          [seller.id]
+        );
+        if (existingInv.length === 0) {
+          const invoiceNo = `FK-${year}-${String(invoiceCounter).padStart(4, "0")}`;
+          invoiceCounter += 1;
+          await conn.query(
+            `INSERT INTO package_invoices
+              (id, invoice_no, user_id, package_tier, amount, payment_method, period_start, period_end, status)
+             VALUES (?, ?, ?, ?, ?, 'Seed / Bank Transfer', ?, ?, 'paid')`,
+            [
+              crypto.randomUUID(),
+              invoiceNo,
+              seller.id,
+              seller.package_tier,
+              prices[seller.package_tier] ?? 0,
+              start,
+              end,
+            ]
+          );
+        }
+      }
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {

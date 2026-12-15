@@ -71,6 +71,16 @@ export async function GET() {
       [user.id]
     );
 
+    const invoiceRows = await dbQuery<RowDataPacket[]>(
+      `SELECT id, invoice_no, package_tier, amount, payment_method, payment_reference,
+              period_start, period_end, status, created_at
+       FROM package_invoices
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT 24`,
+      [user.id]
+    );
+
     // Premium sellers get Lead Analytics summary on their own listings
     let sellerAnalytics = null;
     if (user.role !== "buyer" && user.packageTier === "premium") {
@@ -146,6 +156,19 @@ export async function GET() {
             : String(r.last_interaction_at),
       })),
       packageRequests: pkgRequests,
+      invoices: invoiceRows.map((r) => ({
+        id: String(r.id),
+        invoiceNo: String(r.invoice_no),
+        packageTier: String(r.package_tier),
+        amount: Number(r.amount),
+        paymentMethod: r.payment_method ? String(r.payment_method) : null,
+        paymentReference: r.payment_reference ? String(r.payment_reference) : null,
+        periodStart:
+          r.period_start instanceof Date ? r.period_start.toISOString() : String(r.period_start),
+        periodEnd: r.period_end instanceof Date ? r.period_end.toISOString() : String(r.period_end),
+        status: String(r.status),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
       sellerAnalytics,
     });
   } catch (error) {

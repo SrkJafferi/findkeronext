@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { PAYMENT_ACCOUNTS, type PackageTier } from "@/lib/constants";
 import { dbExecute } from "@/lib/db";
+import { notifyAdmins } from "@/lib/notifications";
+import { generateUniqueStoreSlug } from "@/lib/store";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const VALID_METHODS = new Set(PAYMENT_ACCOUNTS.map((a) => a.bankName));
@@ -25,10 +27,11 @@ export async function POST(req: Request) {
     if (body.action === "become_seller") {
       const businessName = String(body.businessName ?? "").trim().slice(0, 160) || user.name;
       if (user.role === "buyer") {
-        await dbExecute("UPDATE users SET role = 'seller', business_name = ? WHERE id = ?", [
-          businessName,
-          user.id,
-        ]);
+        const storeSlug = user.storeSlug || (await generateUniqueStoreSlug(businessName));
+        await dbExecute(
+          "UPDATE users SET role = 'seller', business_name = ?, store_slug = ? WHERE id = ?",
+          [businessName, storeSlug, user.id]
+        );
       }
       return NextResponse.json({ ok: true, message: "Seller mode activated on Basic (Free) package." });
     }
@@ -74,6 +77,13 @@ export async function POST(req: Request) {
       `UPDATE users SET package_status = 'pending_upgrade', requested_package = ? WHERE id = ?`,
       [requestedTier, user.id]
     );
+
+    await notifyAdmins({
+      type: "package",
+      title: "New package request",
+      message: `${user.businessName || user.name} requested ${requestedTier.toUpperCase()} via ${paymentMethod}.`,
+      link: "/admin",
+    });
 
     return NextResponse.json({
       ok: true,

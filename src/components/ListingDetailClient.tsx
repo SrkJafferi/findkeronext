@@ -1022,10 +1022,19 @@ export function ListingDetailClient({
                   </div>
                 </div>
 
+                {sellerProfile?.storeSlug && (
+                  <Link
+                    href={`/store/${sellerProfile.storeSlug}`}
+                    className="mt-3 w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#0b1a33] hover:bg-[#13264a] text-white text-xs font-bold transition"
+                  >
+                    <Store className="w-3.5 h-3.5 text-[#3fd69a]" />
+                    Visit Store
+                  </Link>
+                )}
                 {sellerListings.length > 0 && (
                   <a
                     href="#seller-listings"
-                    className="mt-3 w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-white border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] transition"
+                    className="mt-2 w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-white border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] transition"
                   >
                     <Store className="w-3.5 h-3.5" />
                     View All Seller Listings

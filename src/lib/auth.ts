@@ -21,6 +21,13 @@ export interface SessionUser {
   requestedPackage: PackageTier | null;
   businessName: string | null;
   verified: boolean;
+  packageExpiresAt?: string | null;
+  storeSlug?: string | null;
+  logoUrl?: string | null;
+  about?: string | null;
+  address?: string | null;
+  openingHours?: string | null;
+  mapUrl?: string | null;
 }
 
 export function hashPassword(password: string): string {
@@ -103,6 +110,13 @@ interface UserRow extends RowDataPacket {
   requested_package: PackageTier | null;
   business_name: string | null;
   verified: number;
+  package_expires_at: Date | string | null;
+  store_slug: string | null;
+  logo_url: string | null;
+  about: string | null;
+  address: string | null;
+  opening_hours: string | null;
+  map_url: string | null;
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
@@ -114,7 +128,9 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     const tokenHash = hashSessionToken(token);
     const rows = await dbQuery<UserRow[]>(
       `SELECT u.id, u.name, u.email, u.phone, u.city, u.role, u.package_tier,
-              u.package_status, u.requested_package, u.business_name, u.verified
+              u.package_status, u.requested_package, u.business_name, u.verified,
+              u.package_expires_at, u.store_slug, u.logo_url, u.about, u.address,
+              u.opening_hours, u.map_url
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > NOW()
@@ -125,6 +141,39 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     const row = rows[0];
     if (!row) return null;
 
+    let tier = row.package_tier;
+    let packageStatus = row.package_status;
+    let requestedPackage = row.requested_package;
+    let packageExpiresAt: string | null = row.package_expires_at
+      ? row.package_expires_at instanceof Date
+        ? row.package_expires_at.toISOString()
+        : String(row.package_expires_at)
+      : null;
+
+    // Lazy downgrade when a paid package has expired (no cron needed on cPanel).
+    if (
+      row.role !== "admin" &&
+      tier !== "basic" &&
+      row.package_expires_at &&
+      new Date(row.package_expires_at).getTime() <= Date.now()
+    ) {
+      await dbExecute(
+        `UPDATE users
+         SET package_tier = 'basic', package_status = 'active', requested_package = NULL,
+             package_started_at = NULL, package_expires_at = NULL
+         WHERE id = ?`,
+        [row.id]
+      );
+      await dbExecute(
+        "UPDATE listings SET package_tier = 'basic' WHERE seller_id = ? AND package_tier <> 'basic'",
+        [row.id]
+      );
+      tier = "basic";
+      packageStatus = "active";
+      requestedPackage = null;
+      packageExpiresAt = null;
+    }
+
     return {
       id: row.id,
       name: row.name,
@@ -132,11 +181,18 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
       phone: row.phone,
       city: row.city,
       role: row.role,
-      packageTier: row.package_tier,
-      packageStatus: row.package_status,
-      requestedPackage: row.requested_package,
+      packageTier: tier,
+      packageStatus,
+      requestedPackage,
       businessName: row.business_name,
       verified: Boolean(row.verified),
+      packageExpiresAt,
+      storeSlug: row.store_slug,
+      logoUrl: row.logo_url,
+      about: row.about,
+      address: row.address,
+      openingHours: row.opening_hours,
+      mapUrl: row.map_url,
     };
   } catch {
     return null;

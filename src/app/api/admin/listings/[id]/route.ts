@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES } from "@/lib/constants";
-import { dbExecute } from "@/lib/db";
+import { dbExecute, dbQuery } from "@/lib/db";
+import { createNotification } from "@/lib/notifications";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
@@ -14,6 +16,14 @@ export async function PATCH(
     const user = await getCurrentUser();
     if (!user || user.role !== "admin") {
       return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    }
+
+    const existingRows = await dbQuery<
+      (RowDataPacket & { seller_id: string; title: string; status: string })[]
+    >("SELECT seller_id, title, status FROM listings WHERE id = ? LIMIT 1", [id]);
+    const existing = existingRows[0];
+    if (!existing) {
+      return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
 
     const body = await req.json();
@@ -86,6 +96,34 @@ export async function PATCH(
 
     params.push(id);
     await dbExecute(`UPDATE listings SET ${updates.join(", ")} WHERE id = ?`, params);
+
+    if (
+      typeof body.status === "string" &&
+      ["pending", "approved", "rejected"].includes(body.status) &&
+      body.status !== existing.status
+    ) {
+      const nextTitle =
+        typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title;
+      const title =
+        body.status === "approved"
+          ? "Listing approved"
+          : body.status === "rejected"
+            ? "Listing rejected"
+            : "Listing moved back to review";
+      const message =
+        body.status === "approved"
+          ? `Your listing "${nextTitle}" was approved and is now live on the marketplace.`
+          : body.status === "rejected"
+            ? `Your listing "${nextTitle}" was rejected by the moderation team.`
+            : `Your listing "${nextTitle}" was moved back to pending review.`;
+      await createNotification({
+        userId: existing.seller_id,
+        type: "listing",
+        title,
+        message,
+        link: "/account",
+      });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (error) {

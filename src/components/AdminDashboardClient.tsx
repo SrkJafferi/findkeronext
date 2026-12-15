@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,6 +14,7 @@ import {
   ListChecks,
   LogOut,
   Package,
+  Plus,
   Search,
   ShieldCheck,
   Trash2,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { FindKeroLogo } from "@/components/FindKeroLogo";
+import { NotificationBell } from "@/components/NotificationBell";
 import type { SessionUser } from "@/lib/auth";
 import { CATEGORIES, CITIES, formatRs, getCategory, timeAgo, type PackageTier } from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
@@ -111,12 +113,24 @@ interface AdminOverview {
   reports: AdminReport[];
 }
 
+interface PaletteItem {
+  id: string;
+  group: string;
+  title: string;
+  subtitle: string;
+  icon: ReactNode;
+  action: () => void;
+}
+
 export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"overview" | "leads" | "reports" | "listings" | "users">("overview");
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
 
@@ -147,7 +161,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [elCond, setElCond] = useState<"new" | "used" | "service">("new");
   const [elDesc, setElDesc] = useState("");
   const [elVideoUrl, setElVideoUrl] = useState("");
-  const [elStatus, setElStatus] = useState<"pending" | "approved" | "rejected">("approved");
+  const [elStatus, setElStatus] = useState<"pending" | "approved" | "rejected" | "sold">("approved");
   const [elTier, setElTier] = useState<PackageTier>("basic");
   const [elVerified, setElVerified] = useState(false);
 
@@ -199,6 +213,19 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       active = false;
     };
   }, [fetchAdminOverview]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        setPaletteQuery("");
+        setPaletteIndex(0);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -511,6 +538,257 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     return { counts, max };
   }, [data]);
 
+  // ---- CTRL+K COMMAND PALETTE (realtime search across admin data) ----
+  const paletteQ = paletteQuery.trim().toLowerCase();
+  const paletteMatch = (...values: Array<string | null | undefined>) =>
+    !paletteQ || values.some((value) => (value || "").toLowerCase().includes(paletteQ));
+  const paletteGroupsMap = new Map<string, PaletteItem[]>();
+  const pushPalette = (group: string, item: PaletteItem) => {
+    const arr = paletteGroupsMap.get(group) ?? [];
+    arr.push(item);
+    paletteGroupsMap.set(group, arr);
+  };
+
+  const quickActions: PaletteItem[] = [
+    {
+      id: "qa-overview",
+      group: "Quick actions",
+      title: "Overview",
+      subtitle: "Marketplace stats and recent leads",
+      icon: <LayoutDashboard className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("overview");
+      },
+    },
+    {
+      id: "qa-leads",
+      group: "Quick actions",
+      title: "Buyer-Seller Leads",
+      subtitle: "All buyer reveals, inquiries and offers",
+      icon: <Activity className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("leads");
+      },
+    },
+    {
+      id: "qa-listings",
+      group: "Quick actions",
+      title: "Listings",
+      subtitle: "Approve, edit or reject listings",
+      icon: <ListChecks className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("listings");
+      },
+    },
+    {
+      id: "qa-reports",
+      group: "Quick actions",
+      title: "Reported Listings",
+      subtitle: "Review buyer-submitted reports",
+      icon: <Flag className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("reports");
+      },
+    },
+    {
+      id: "qa-users",
+      group: "Quick actions",
+      title: "Users & Packages",
+      subtitle: "Manage users and package requests",
+      icon: <Users className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("users");
+      },
+    },
+    {
+      id: "qa-market",
+      group: "Quick actions",
+      title: "Open Live Marketplace",
+      subtitle: "Go to the FindKero homepage",
+      icon: <ExternalLink className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        router.push("/");
+      },
+    },
+  ];
+  for (const action of quickActions) {
+    if (paletteMatch(action.title, action.subtitle)) pushPalette("Quick actions", action);
+  }
+
+  if (paletteQ && data) {
+    for (const listing of data.listings) {
+      if (
+        !paletteMatch(
+          listing.title,
+          listing.city,
+          listing.area,
+          listing.status,
+          listing.category,
+          listing.sellerName,
+          listing.sellerBusinessName
+        )
+      ) {
+        continue;
+      }
+      pushPalette("Listings", {
+        id: `listing-${listing.id}`,
+        group: "Listings",
+        title: listing.title,
+        subtitle: `${getCategory(listing.category).shortName} · ${listing.city} · ${listing.status} · ${formatRs(listing.price)}`,
+        icon: <Package className="w-4 h-4" />,
+        action: () => {
+          setPaletteOpen(false);
+          openConfigModal(listing, null);
+        },
+      });
+    }
+    for (const row of data.users) {
+      if (!paletteMatch(row.name, row.email, row.phone, row.businessName, row.role, row.city)) {
+        continue;
+      }
+      pushPalette("Users", {
+        id: `user-${row.id}`,
+        group: "Users",
+        title: row.businessName || row.name,
+        subtitle: `${row.role} · ${row.email} · ${row.packageTier} package`,
+        icon: <Users className="w-4 h-4" />,
+        action: () => {
+          setPaletteOpen(false);
+          openConfigModal(null, row);
+        },
+      });
+    }
+    for (const lead of data.leads) {
+      if (
+        !paletteMatch(
+          lead.buyerName,
+          lead.buyerEmail,
+          lead.buyerPhone,
+          lead.sellerName,
+          lead.listingTitle,
+          lead.actionType
+        )
+      ) {
+        continue;
+      }
+      pushPalette("Buyer Leads", {
+        id: `lead-${lead.id}`,
+        group: "Buyer Leads",
+        title: lead.listingTitle,
+        subtitle: `${lead.buyerName} · ${lead.buyerPhone} · ${lead.actionType.replace("_", " ")}`,
+        icon: <Activity className="w-4 h-4" />,
+        action: () => {
+          setPaletteOpen(false);
+          setView("leads");
+          setLeadSearch(lead.buyerPhone || lead.buyerName);
+        },
+      });
+    }
+    for (const req of data.packageRequests) {
+      if (
+        !paletteMatch(
+          req.userName,
+          req.userEmail,
+          req.businessName,
+          req.requestedTier,
+          req.status,
+          req.paymentMethod
+        )
+      ) {
+        continue;
+      }
+      pushPalette("Package Requests", {
+        id: `pkg-${req.id}`,
+        group: "Package Requests",
+        title: `${req.businessName || req.userName} - ${req.requestedTier.toUpperCase()}`,
+        subtitle: `${req.status} · ${req.paymentMethod || "payment"} · ${req.userEmail}`,
+        icon: <Package className="w-4 h-4" />,
+        action: () => {
+          setPaletteOpen(false);
+          setView("users");
+        },
+      });
+    }
+    for (const report of data.reports) {
+      if (
+        !paletteMatch(
+          report.listingTitle,
+          report.reason,
+          report.reporterName,
+          report.status,
+          report.details
+        )
+      ) {
+        continue;
+      }
+      pushPalette("Reports", {
+        id: `report-${report.id}`,
+        group: "Reports",
+        title: report.listingTitle,
+        subtitle: `${report.reason} · ${report.status} · by ${report.reporterName}`,
+        icon: <Flag className="w-4 h-4" />,
+        action: () => {
+          setPaletteOpen(false);
+          setView("reports");
+        },
+      });
+    }
+  }
+
+  const paletteLimits: Record<string, number> = {
+    "Quick actions": 6,
+    Listings: 8,
+    Users: 8,
+    "Buyer Leads": 6,
+    "Package Requests": 5,
+    Reports: 5,
+  };
+  const paletteOrder = [
+    "Quick actions",
+    "Listings",
+    "Users",
+    "Buyer Leads",
+    "Package Requests",
+    "Reports",
+  ];
+  const paletteGroups = paletteOrder
+    .map((name) => ({
+      name,
+      items: (paletteGroupsMap.get(name) ?? []).slice(0, paletteLimits[name] ?? 5),
+    }))
+    .filter((group) => group.items.length > 0);
+  const paletteFlat = paletteGroups.flatMap((group) => group.items);
+
+  function openPalette() {
+    setPaletteQuery("");
+    setPaletteIndex(0);
+    setPaletteOpen(true);
+  }
+
+  function handlePaletteKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      setPaletteOpen(false);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setPaletteIndex((prev) => Math.min(prev + 1, Math.max(0, paletteFlat.length - 1)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setPaletteIndex((prev) => Math.max(0, prev - 1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const item = paletteFlat[paletteIndex];
+      if (item) item.action();
+    }
+  }
+
   return (
     <div className="min-h-screen grid lg:grid-cols-[260px_1fr] bg-[#f4f6fa]">
       {/* SIDEBAR */}
@@ -605,6 +883,14 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         </button>
 
         <Link
+          href="/account?new=1"
+          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold bg-[#ffb627] text-[#0b1a33] hover:brightness-95 transition mb-1"
+        >
+          <Plus className="w-4 h-4" />
+          Post Listing
+        </Link>
+
+        <Link
           href="/"
           className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-white/75 hover:bg-white/8 hover:text-white transition"
         >
@@ -628,8 +914,66 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         </div>
       </aside>
 
-      {/* MAIN CONTENT */}
-      <main className="p-5 sm:p-8 min-w-0">
+      {/* TOP BAR + MAIN CONTENT */}
+      <div className="min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 bg-white/92 backdrop-blur-md border-b border-[#e6e8ee] px-4 sm:px-8 h-16 flex items-center gap-2.5 sm:gap-3">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            <span className="w-8 h-8 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center lg:hidden shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <span className="block text-[10px] font-extrabold uppercase tracking-widest text-[#0f8a5f] leading-none">
+                Admin Portal
+              </span>
+              <b className="block text-sm font-extrabold text-[#0f1d36] truncate mt-0.5">
+                {view === "overview"
+                  ? "Overview"
+                  : view === "leads"
+                    ? "Buyer-Seller Leads"
+                    : view === "listings"
+                      ? "Listings"
+                      : view === "reports"
+                        ? "Reported Listings"
+                        : "Users & Packages"}
+              </b>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={openPalette}
+            className="inline-flex items-center gap-2 border border-[#e6e8ee] hover:border-[#0f8a5f] bg-[#f7f8fb] rounded-xl px-3 py-2 text-sm text-[#6c7791] transition cursor-pointer min-w-0"
+          >
+            <Search className="w-4 h-4 shrink-0 text-[#0f8a5f]" />
+            <span className="hidden md:inline truncate">Search listings, users, leads...</span>
+            <span className="md:hidden">Search</span>
+            <kbd className="ml-1 hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-white border border-[#e6e8ee] text-[10px] font-extrabold text-[#3b4863]">
+              Ctrl K
+            </kbd>
+          </button>
+
+          <Link
+            href="/account?new=1"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-bold bg-[#ffb627] text-[#0b1a33] hover:brightness-95 transition whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Post Listing
+          </Link>
+
+          <NotificationBell user={user} variant="light" />
+
+          <div className="hidden xl:flex items-center gap-2 pl-3 ml-1 border-l border-[#e6e8ee]">
+            <span className="w-8 h-8 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+            <div className="leading-tight">
+              <b className="block text-xs text-[#0f1d36] max-w-[140px] truncate">{user.name}</b>
+              <span className="text-[10px] text-[#6c7791]">Administrator</span>
+            </div>
+          </div>
+        </header>
+
+        <main className="p-5 sm:p-8 min-w-0 flex-1">
         {loading || !data ? (
           <div className="bg-white border border-[#e6e8ee] rounded-2xl p-12 text-center text-[#6c7791]">
             Loading FindKero Admin Control Center…
@@ -1205,7 +1549,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                                     ? "bg-[#e8f6ef] text-[#0a6b49]"
                                     : l.status === "pending"
                                       ? "bg-[#fff4e0] text-[#b54708]"
-                                      : "bg-[#fdecea] text-[#d92d20]"
+                                      : l.status === "sold"
+                                        ? "bg-[#eef0f4] text-[#3b4863]"
+                                        : "bg-[#fdecea] text-[#d92d20]"
                                 }`}
                               >
                                 {l.status}
@@ -1454,7 +1800,108 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
             )}
           </>
         )}
-      </main>
+        </main>
+      </div>
+
+      {/* ADMIN COMMAND PALETTE (CTRL + K) */}
+      {paletteOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-[#0b1a33]/55 backdrop-blur-xs flex items-start justify-center p-4 pt-[10vh]"
+          onClick={() => setPaletteOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Admin search"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl bg-white border border-[#e6e8ee] rounded-3xl shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center gap-3 px-4 sm:px-5 py-3.5 border-b border-[#e6e8ee]">
+              <Search className="w-5 h-5 text-[#0f8a5f] shrink-0" />
+              <input
+                autoFocus
+                value={paletteQuery}
+                onChange={(e) => {
+                  setPaletteQuery(e.target.value);
+                  setPaletteIndex(0);
+                }}
+                onKeyDown={handlePaletteKeyDown}
+                placeholder="Search listings, users, leads, packages, reports..."
+                className="flex-1 min-w-0 text-sm sm:text-base font-medium text-[#0f1d36] placeholder:text-[#9aa3b5] outline-none bg-transparent"
+              />
+              <kbd className="hidden sm:inline-flex px-1.5 py-0.5 rounded-md bg-[#f7f8fb] border border-[#e6e8ee] text-[10px] font-bold text-[#6c7791]">
+                ESC
+              </kbd>
+            </div>
+
+            <div className="max-h-[55vh] overflow-y-auto p-2">
+              {paletteFlat.length === 0 ? (
+                <div className="py-10 text-center px-4">
+                  <p className="text-sm font-bold text-[#0f1d36]">No matches found</p>
+                  <p className="text-xs text-[#6c7791] mt-1">
+                    Try a listing title, user email, buyer phone or package tier.
+                  </p>
+                </div>
+              ) : (
+                paletteGroups.map((group) => (
+                  <div key={group.name} className="mb-1.5 last:mb-0">
+                    <p className="px-3 pt-2 pb-1 text-[10px] font-extrabold uppercase tracking-widest text-[#9aa3b5]">
+                      {group.name}
+                    </p>
+                    <div className="space-y-0.5">
+                      {group.items.map((item) => {
+                        const active = paletteFlat[paletteIndex]?.id === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onMouseEnter={() => {
+                              const idx = paletteFlat.findIndex((entry) => entry.id === item.id);
+                              if (idx >= 0) setPaletteIndex(idx);
+                            }}
+                            onClick={item.action}
+                            className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-2xl transition cursor-pointer ${
+                              active ? "bg-[#e8f6ef]" : "hover:bg-[#f7f8fb]"
+                            }`}
+                          >
+                            <span
+                              className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${
+                                active
+                                  ? "bg-[#0f8a5f] text-white"
+                                  : "bg-[#f7f8fb] border border-[#e6e8ee] text-[#3b4863]"
+                              }`}
+                            >
+                              {item.icon}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <b className="block text-sm font-bold text-[#0f1d36] truncate">
+                                {item.title}
+                              </b>
+                              <span className="block text-xs text-[#6c7791] truncate">
+                                {item.subtitle}
+                              </span>
+                            </span>
+                            {active && (
+                              <span className="text-[10px] font-bold text-[#0a6b49] bg-white border border-[#0f8a5f]/20 px-2 py-0.5 rounded-full shrink-0">
+                                Enter
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="px-4 py-2.5 border-t border-[#e6e8ee] bg-[#fafbfc] flex items-center justify-between gap-2 text-[10px] font-semibold text-[#6c7791]">
+              <span>Search updates as you type</span>
+              <span className="hidden sm:inline">↑ ↓ navigate · Enter open · Esc close</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* COMPLETE EDIT LISTING & USER CONFIGURATION MODAL */}
       {editModalOpen && (
@@ -1594,6 +2041,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       <option value="approved">Approved</option>
                       <option value="pending">Pending</option>
                       <option value="rejected">Rejected</option>
+                      <option value="sold">Sold</option>
                     </select>
                   </div>
                   <div>

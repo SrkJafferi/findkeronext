@@ -10,6 +10,7 @@ import {
   Crown,
   Edit3,
   ExternalLink,
+  FileText,
   HandCoins,
   Heart,
   ImagePlus,
@@ -18,9 +19,11 @@ import {
   MessageCircle,
   MessageSquareText,
   Package,
+  PackageCheck,
   Phone,
   Plus,
   Receipt,
+  RefreshCw,
   Sparkles,
   Store,
   Trash2,
@@ -102,6 +105,19 @@ interface SellerAnalytics {
   }>;
 }
 
+interface InvoiceRow {
+  id: string;
+  invoiceNo: string;
+  packageTier: PackageTier;
+  amount: number;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  createdAt: string;
+}
+
 interface OverviewResponse {
   user: SessionUser;
   myListings: PublicListing[];
@@ -109,7 +125,22 @@ interface OverviewResponse {
   contactedListings: ContactedItem[];
   sellerLeads: SellerLeadItem[];
   packageRequests: PackageRequestRow[];
+  invoices: InvoiceRow[];
   sellerAnalytics: SellerAnalytics | null;
+}
+
+function formatShortDate(value: string | Date | null | undefined): string {
+  if (!value) return "-";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function daysLeftUntil(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return Math.ceil((d.getTime() - Date.now()) / 86400000);
 }
 
 export function AccountDashboardClient({ initialUser }: { initialUser: SessionUser }) {
@@ -121,19 +152,38 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [user, setUser] = useState<SessionUser>(initialUser);
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"listings" | "leads" | "contacted" | "saved" | "packages" | "analytics">(
+  const [tab, setTab] = useState<
+    "listings" | "store" | "leads" | "contacted" | "saved" | "packages" | "analytics"
+  >(
     initialTabParam === "packages"
       ? "packages"
       : initialTabParam === "saved"
         ? "saved"
-        : initialTabParam === "leads" && initialUser.role !== "buyer"
-          ? "leads"
-          : initialTabParam === "contacted"
-            ? "contacted"
-            : initialUser.role === "buyer"
+        : initialTabParam === "store" && initialUser.role !== "buyer"
+          ? "store"
+          : initialTabParam === "leads" && initialUser.role !== "buyer"
+            ? "leads"
+            : initialTabParam === "contacted"
               ? "contacted"
-              : "listings"
+              : initialUser.role === "buyer"
+                ? "contacted"
+                : "listings"
   );
+
+  // Store profile state
+  const [storeBusinessName, setStoreBusinessName] = useState(
+    initialUser.businessName || initialUser.name || ""
+  );
+  const [storeSlug, setStoreSlug] = useState(initialUser.storeSlug || "");
+  const [storeAbout, setStoreAbout] = useState(initialUser.about || "");
+  const [storeAddress, setStoreAddress] = useState(initialUser.address || "");
+  const [storeHours, setStoreHours] = useState(initialUser.openingHours || "");
+  const [storeMapUrl, setStoreMapUrl] = useState(initialUser.mapUrl || "");
+  const [storeLogoUrl, setStoreLogoUrl] = useState(initialUser.logoUrl || "");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingStore, setSavingStore] = useState(false);
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const [listingActionId, setListingActionId] = useState<string | null>(null);
 
   // Listing Editor Modal state
   const [editorOpen, setEditorOpen] = useState(openNewParam && initialUser.role !== "buyer");
@@ -341,6 +391,89 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     }
   }
 
+  async function handleListingAction(id: string, action: "mark_sold" | "renew") {
+    if (action === "mark_sold" && !confirm("Mark this listing as sold? It will be hidden from buyers.")) {
+      return;
+    }
+    if (action === "renew" && !confirm("Renew this listing?")) return;
+    setListingActionId(id);
+    try {
+      const res = await fetch(`/api/listings/${id}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json.error || "Could not update listing.");
+        return;
+      }
+      showToast(json.message || "Listing updated.");
+      await loadOverview();
+    } catch {
+      showToast("Network error while updating listing.");
+    } finally {
+      setListingActionId(null);
+    }
+  }
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("logo", file);
+    setUploadingLogo(true);
+    setStoreError(null);
+    try {
+      const res = await fetch("/api/uploads", { method: "POST", body: fd });
+      const json = await res.json();
+      if (!res.ok) {
+        setStoreError(json.error || "Logo upload failed.");
+        return;
+      }
+      setStoreLogoUrl(json.logoUrl);
+      showToast("Logo uploaded. Save profile to publish it.");
+    } catch {
+      setStoreError("Logo upload failed.");
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
+
+  async function handleSaveStore(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingStore(true);
+    setStoreError(null);
+    try {
+      const res = await fetch("/api/account/store", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessName: storeBusinessName,
+          storeSlug,
+          about: storeAbout,
+          address: storeAddress,
+          openingHours: storeHours,
+          mapUrl: storeMapUrl,
+          logoUrl: storeLogoUrl,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStoreError(json.error || "Could not save store profile.");
+        return;
+      }
+      if (json.storeSlug) setStoreSlug(json.storeSlug);
+      showToast(json.message || "Store profile updated.");
+      await loadOverview();
+    } catch {
+      setStoreError("Network error while saving store profile.");
+    } finally {
+      setSavingStore(false);
+    }
+  }
+
   async function handleBecomeSeller(e: React.FormEvent) {
     e.preventDefault();
     setActivatingSeller(true);
@@ -423,7 +556,8 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
 
   const pkg = PACKAGES[user.packageTier];
   const activeListingsCount =
-    data?.myListings.filter((l) => l.status !== "rejected").length ?? 0;
+    data?.myListings.filter((l) => l.status === "approved" || l.status === "pending").length ?? 0;
+  const pkgDaysLeft = daysLeftUntil(user.packageExpiresAt);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6fa]">
@@ -485,6 +619,16 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                   <Plus className="w-4 h-4" />
                   Add Listing
                 </button>
+                {user.storeSlug && (
+                  <Link
+                    href={`/store/${user.storeSlug}`}
+                    target="_blank"
+                    className="inline-flex items-center gap-2 bg-white border border-[#e6e8ee] hover:border-[#0f8a5f] text-[#0f1d36] font-bold px-4 py-3 rounded-xl text-sm transition"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    View Store
+                  </Link>
+                )}
               </>
             ) : (
               <Link
@@ -509,6 +653,19 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
             >
               <Store className="w-4 h-4" />
               My Listings ({data?.myListings.length ?? 0})
+            </button>
+          )}
+
+          {user.role !== "buyer" && (
+            <button
+              type="button"
+              onClick={() => setTab("store")}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                tab === "store" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
+              }`}
+            >
+              <Store className="w-4 h-4" />
+              Store Profile
             </button>
           )}
 
@@ -629,14 +786,18 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                                   ? "bg-[#e8f6ef] text-[#0a6b49]"
                                   : item.status === "pending"
                                     ? "bg-[#fff4e0] text-[#b54708]"
-                                    : "bg-[#fdecea] text-[#d92d20]"
+                                    : item.status === "sold"
+                                      ? "bg-[#eef0f4] text-[#3b4863]"
+                                      : "bg-[#fdecea] text-[#d92d20]"
                               }`}
                             >
                               {item.status === "approved"
                                 ? "Live"
                                 : item.status === "pending"
                                   ? "Waiting for review"
-                                  : "Not approved"}
+                                  : item.status === "sold"
+                                    ? "Sold"
+                                    : "Not approved"}
                             </span>
                             <span className="absolute top-3 right-3 text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#0b1a33]/85 text-[#ffb627] uppercase">
                               {item.packageTier}
@@ -665,7 +826,29 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                               </Link>
                             )}
 
-                            <div className="mt-auto pt-3 flex gap-2">
+                            <div className="mt-auto pt-3 flex flex-wrap gap-2">
+                              {item.status === "approved" && (
+                                <button
+                                  type="button"
+                                  disabled={listingActionId === item.id}
+                                  onClick={() => handleListingAction(item.id, "mark_sold")}
+                                  className="inline-flex items-center justify-center gap-1.5 border border-[#e6e8ee] hover:border-[#0f8a5f] rounded-xl px-3 py-2 text-xs font-bold text-[#3b4863] disabled:opacity-50 cursor-pointer"
+                                >
+                                  <PackageCheck className="w-3.5 h-3.5" />
+                                  Mark Sold
+                                </button>
+                              )}
+                              {(item.status === "sold" || item.status === "rejected") && (
+                                <button
+                                  type="button"
+                                  disabled={listingActionId === item.id}
+                                  onClick={() => handleListingAction(item.id, "renew")}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold bg-[#0f8a5f] hover:bg-[#0a6b49] text-white disabled:opacity-50 cursor-pointer"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  {item.status === "sold" ? "Renew Listing" : "Resubmit"}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditor(item)}
@@ -689,6 +872,185 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     })}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* STORE PROFILE (SELLER STOREFRONT) */}
+            {tab === "store" && user.role !== "buyer" && (
+              <div className="grid lg:grid-cols-[1fr_320px] gap-6 items-start">
+                <form
+                  onSubmit={handleSaveStore}
+                  className="bg-white border border-[#e6e8ee] rounded-3xl p-6 sm:p-8 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-display text-xl font-extrabold text-[#0f1d36]">
+                        Store Profile
+                      </h2>
+                      <p className="text-sm text-[#6c7791] mt-0.5">
+                        This public page powers your storefront on FindKero.
+                      </p>
+                    </div>
+                    {user.storeSlug && (
+                      <Link
+                        href={`/store/${user.storeSlug}`}
+                        target="_blank"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36]"
+                      >
+                        View Store
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4">
+                    {storeLogoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={storeLogoUrl}
+                        alt="Store logo"
+                        className="w-20 h-20 rounded-2xl object-cover border border-[#e6e8ee] bg-[#f7f8fb]"
+                      />
+                    ) : (
+                      <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[#3fd69a] to-[#0f8a5f] text-[#0b1a33] font-display text-3xl font-extrabold grid place-items-center">
+                        {(storeBusinessName || user.name).charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div>
+                      <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] cursor-pointer bg-[#fafbfc]">
+                        <ImagePlus className="w-4 h-4" />
+                        {uploadingLogo ? "Uploading…" : "Upload Logo"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleLogoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <p className="text-[11px] text-[#6c7791] mt-1.5">
+                        Square JPG/PNG/WebP up to 5MB. Shown on your store page.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                        Business / Store Name *
+                      </label>
+                      <input
+                        required
+                        maxLength={160}
+                        value={storeBusinessName}
+                        onChange={(e) => setStoreBusinessName(e.target.value)}
+                        placeholder="e.g. Karachi Mobile Point"
+                        className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                        Store Link
+                      </label>
+                      <div className="flex items-center">
+                        <span className="px-3 py-2.5 rounded-l-xl border border-r-0 border-[#e6e8ee] bg-[#f7f8fb] text-xs font-semibold text-[#6c7791]">
+                          /store/
+                        </span>
+                        <input
+                          value={storeSlug}
+                          onChange={(e) => setStoreSlug(e.target.value)}
+                          placeholder="your-store-name"
+                          maxLength={80}
+                          className="w-full border border-[#e6e8ee] rounded-r-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">About</label>
+                    <textarea
+                      rows={4}
+                      maxLength={1500}
+                      value={storeAbout}
+                      onChange={(e) => setStoreAbout(e.target.value)}
+                      placeholder="Tell buyers about your business, products and services…"
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#3b4863] mb-1">Address</label>
+                      <input
+                        value={storeAddress}
+                        onChange={(e) => setStoreAddress(e.target.value)}
+                        placeholder="Shop / street, area, city"
+                        maxLength={250}
+                        className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                        Opening Hours
+                      </label>
+                      <input
+                        value={storeHours}
+                        onChange={(e) => setStoreHours(e.target.value)}
+                        placeholder="e.g. Mon - Sat, 10:00 AM - 8:00 PM"
+                        maxLength={160}
+                        className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Map Link (optional)
+                    </label>
+                    <input
+                      value={storeMapUrl}
+                      onChange={(e) => setStoreMapUrl(e.target.value)}
+                      placeholder="https://maps.google.com/..."
+                      maxLength={500}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+
+                  {storeError && (
+                    <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                      {storeError}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={savingStore || uploadingLogo}
+                      className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+                    >
+                      {savingStore ? "Saving…" : "Save Store Profile"}
+                    </button>
+                  </div>
+                </form>
+
+                <aside className="bg-white border border-[#e6e8ee] rounded-3xl p-5 space-y-3">
+                  <h3 className="font-bold text-sm text-[#0f1d36]">Storefront tips</h3>
+                  <p className="text-xs text-[#6c7791] leading-relaxed">
+                    Add a clear logo, a short about section and your opening hours so buyers trust
+                    your business.
+                  </p>
+                  <p className="text-xs text-[#6c7791] leading-relaxed">
+                    Your store page lists every live approved listing automatically and is linked
+                    from your listing pages.
+                  </p>
+                  <div className="p-3.5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee] text-xs text-[#6c7791]">
+                    Public URL:
+                    <br />
+                    <b className="text-[#0f1d36] break-all">
+                      /store/{user.storeSlug || storeSlug || "..."}
+                    </b>
+                  </div>
+                </aside>
               </div>
             )}
 
@@ -936,6 +1298,58 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                   </div>
                 ) : (
                   <>
+                    <div className="bg-white border border-[#e6e8ee] rounded-3xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#6c7791]">
+                          Current Plan
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                          <b className="font-display text-xl font-extrabold text-[#0f1d36]">
+                            {pkg.name}
+                          </b>
+                          {user.packageTier !== "basic" && user.packageExpiresAt ? (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                                pkgDaysLeft !== null && pkgDaysLeft <= 5
+                                  ? "bg-[#fff4e0] text-[#b54708]"
+                                  : "bg-[#e8f6ef] text-[#0a6b49]"
+                              }`}
+                            >
+                              Active until {formatShortDate(user.packageExpiresAt)}
+                              {pkgDaysLeft !== null
+                                ? ` (${pkgDaysLeft <= 0 ? "expiring today" : `${pkgDaysLeft} day${pkgDaysLeft === 1 ? "" : "s"} left`})`
+                                : ""}
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#f4f6fa] text-[#3b4863]">
+                              Free forever
+                            </span>
+                          )}
+                          {user.packageStatus === "pending_upgrade" && user.requestedPackage && (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#fff4e0] text-[#b54708]">
+                              {user.requestedPackage.toUpperCase()} request pending approval
+                            </span>
+                          )}
+                        </div>
+                        {user.packageTier !== "basic" && user.packageExpiresAt && (
+                          <p className="text-xs text-[#6c7791] mt-1.5">
+                            Renew before expiry to keep your priority placement and {pkg.name}{" "}
+                            features.
+                          </p>
+                        )}
+                      </div>
+                      {user.packageTier !== "basic" && (
+                        <button
+                          type="button"
+                          onClick={() => setUpgradeTier(user.packageTier)}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold text-sm transition cursor-pointer"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          Renew {pkg.name}
+                        </button>
+                      )}
+                    </div>
+
                     <div className="grid md:grid-cols-3 gap-5">
                       {(["basic", "featured", "premium"] as PackageTier[]).map((tierKey) => {
                         const p = PACKAGES[tierKey];
@@ -1031,6 +1445,84 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                         </div>
                       </div>
                     )}
+
+                    <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                        <h3 className="font-bold text-base flex items-center gap-2 text-[#0f1d36]">
+                          <FileText className="w-4 h-4 text-[#0f8a5f]" />
+                          Invoice History
+                        </h3>
+                        <span className="text-xs text-[#6c7791]">
+                          {data?.invoices?.length ?? 0}{" "}
+                          {(data?.invoices?.length ?? 0) === 1 ? "invoice" : "invoices"}
+                        </span>
+                      </div>
+                      {!data?.invoices?.length ? (
+                        <p className="text-sm text-[#6c7791]">
+                          No invoices yet. Invoices appear here after your package payment is
+                          approved.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[640px] text-left text-sm">
+                            <thead>
+                              <tr className="text-[11px] uppercase tracking-wider text-[#6c7791] border-b border-[#e6e8ee]">
+                                <th className="py-2.5 pr-3 font-bold">Invoice</th>
+                                <th className="py-2.5 pr-3 font-bold">Package</th>
+                                <th className="py-2.5 pr-3 font-bold">Billing Period</th>
+                                <th className="py-2.5 pr-3 font-bold">Amount</th>
+                                <th className="py-2.5 pr-3 font-bold">Status</th>
+                                <th className="py-2.5" />
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#e6e8ee]">
+                              {data.invoices.map((inv) => (
+                                <tr key={inv.id}>
+                                  <td className="py-3 pr-3">
+                                    <b className="text-[#0f1d36]">{inv.invoiceNo}</b>
+                                    <span className="block text-xs text-[#6c7791]">
+                                      {formatShortDate(inv.createdAt)}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 pr-3 capitalize font-semibold text-[#3b4863]">
+                                    {inv.packageTier}
+                                  </td>
+                                  <td className="py-3 pr-3 text-xs text-[#6c7791]">
+                                    {formatShortDate(inv.periodStart)} -{" "}
+                                    {formatShortDate(inv.periodEnd)}
+                                  </td>
+                                  <td className="py-3 pr-3 font-bold text-[#0f1d36]">
+                                    {formatRs(inv.amount)}
+                                  </td>
+                                  <td className="py-3 pr-3">
+                                    <span
+                                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                        inv.status === "paid"
+                                          ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                          : inv.status === "pending"
+                                            ? "bg-[#fff4e0] text-[#b54708]"
+                                            : "bg-[#f4f6fa] text-[#6c7791]"
+                                      }`}
+                                    >
+                                      {inv.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 text-right">
+                                    <Link
+                                      href={`/account/invoices/${inv.id}`}
+                                      className="inline-flex items-center gap-1 text-xs font-bold text-[#0f8a5f] hover:underline"
+                                    >
+                                      View
+                                      <ExternalLink className="w-3 h-3" />
+                                    </Link>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -1420,7 +1912,8 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-2xl font-extrabold text-[#0f1d36]">
-                  Upgrade to {PACKAGES[upgradeTier].name} ({PACKAGES[upgradeTier].priceLabel}/mo)
+                  {upgradeTier === user.packageTier ? "Renew" : "Upgrade to"}{" "}
+                  {PACKAGES[upgradeTier].name} ({PACKAGES[upgradeTier].priceLabel}/mo)
                 </h3>
                 <p className="text-xs text-[#6c7791] mt-1">
                   Transfer <b>{PACKAGES[upgradeTier].priceLabel}</b> to any of the official accounts
@@ -1602,7 +2095,11 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                 disabled={submittingUpgrade || uploadingReceipt}
                 className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
               >
-                {submittingUpgrade ? "Submitting…" : "Submit Upgrade Request"}
+                {submittingUpgrade
+                  ? "Submitting…"
+                  : upgradeTier === user.packageTier
+                    ? "Submit Renewal Request"
+                    : "Submit Upgrade Request"}
               </button>
             </div>
           </form>

@@ -36,6 +36,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         priority: 0.8,
       });
     }
+    const stores = await dbQuery<(RowDataPacket & { store_slug: string })[]>(
+      "SELECT store_slug FROM users WHERE store_slug IS NOT NULL AND role IN ('seller', 'admin') LIMIT 1000"
+    );
+    for (const store of stores) {
+      entries.push({
+        url: `${site}/store/${store.store_slug}`,
+        changeFrequency: "weekly",
+        priority: 0.6,
+      });
+    }
   } catch {
     // Database unavailable at request time: still return static and landing URLs.
   }

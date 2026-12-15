@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { createNotification } from "@/lib/notifications";
 
 export async function PATCH(
   req: Request,
@@ -42,7 +43,19 @@ export async function PATCH(
     }
 
     if (removeListing) {
+      const listingRows = await dbQuery<
+        (RowDataPacket & { seller_id: string; title: string })[]
+      >("SELECT seller_id, title FROM listings WHERE id = ? LIMIT 1", [report.listing_id]);
       await dbExecute("UPDATE listings SET status = 'rejected' WHERE id = ?", [report.listing_id]);
+      if (listingRows[0]) {
+        await createNotification({
+          userId: listingRows[0].seller_id,
+          type: "listing",
+          title: "Listing removed by moderation",
+          message: `Your listing "${listingRows[0].title}" was removed after a buyer report was reviewed.`,
+          link: "/account",
+        });
+      }
     }
 
     await dbExecute(

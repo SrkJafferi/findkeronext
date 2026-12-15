@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { formatRs } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { escapeHtml, sendEmail } from "@/lib/mail";
+import { createNotification, notifyAdmins } from "@/lib/notifications";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 interface ListingRow extends RowDataPacket {
@@ -107,6 +108,27 @@ export async function POST(
         [type, message || null, offerAmount, existing[0].id]
       );
     }
+
+    await createNotification({
+      userId: listing.seller_id,
+      type,
+      title:
+        type === "offer"
+          ? `New offer on "${listing.title}"`
+          : `New inquiry on "${listing.title}"`,
+      message:
+        type === "offer"
+          ? `${user.name} offered ${formatRs(offerAmount ?? 0)}${message ? `: ${message}` : ""}`
+          : `${user.name}: ${message}`,
+      link: "/account?tab=leads",
+    });
+
+    await notifyAdmins({
+      type,
+      title: type === "offer" ? "New buyer offer" : "New buyer inquiry",
+      message: `${user.name} sent ${type === "offer" ? `an offer of ${formatRs(offerAmount ?? 0)}` : "an inquiry"} on "${listing.title}".`,
+      link: "/admin",
+    });
 
     const sellerRows = await dbQuery<
       (RowDataPacket & { email: string; name: string; business_name: string | null })[]

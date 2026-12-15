@@ -10,6 +10,7 @@ import {
   queryApprovedListingsPage,
   type ListingFilters,
 } from "@/lib/listings";
+import { notifyAdmins } from "@/lib/notifications";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
@@ -137,7 +138,7 @@ export async function POST(req: Request) {
     const pkg = PACKAGES[user.packageTier];
     if (user.role !== "admin" && pkg.maxListings !== null) {
       const [countRow] = await dbQuery<RowDataPacket[]>(
-        "SELECT COUNT(*) AS cnt FROM listings WHERE seller_id = ? AND status != 'rejected'",
+        "SELECT COUNT(*) AS cnt FROM listings WHERE seller_id = ? AND status IN ('approved', 'pending')",
         [user.id]
       );
       const currentCount = Number(countRow?.cnt ?? 0);
@@ -180,6 +181,15 @@ export async function POST(req: Request) {
         isVerified,
       ]
     );
+
+    if (initialStatus === "pending") {
+      await notifyAdmins({
+        type: "listing",
+        title: "New listing awaiting review",
+        message: `${user.businessName || user.name} submitted "${title}" in ${city}.`,
+        link: "/admin",
+      });
+    }
 
     return NextResponse.json(
       {

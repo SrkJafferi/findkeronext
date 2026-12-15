@@ -4,6 +4,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { toWhatsAppNumber } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { createNotification, notifyAdmins } from "@/lib/notifications";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 interface ListingContactRow extends RowDataPacket {
@@ -66,6 +67,19 @@ export async function POST(
            VALUES (?, ?, ?, ?, 'reveal', ?, 'new', 1)`,
           [crypto.randomUUID(), listing.id, listing.seller_id, user.id, buyerNote]
         );
+        await createNotification({
+          userId: listing.seller_id,
+          type: "lead",
+          title: `New buyer lead on "${listing.title}"`,
+          message: `${user.name} revealed your contact number${buyerNote ? `: ${buyerNote}` : ""}`,
+          link: "/account?tab=leads",
+        });
+        await notifyAdmins({
+          type: "lead",
+          title: "New buyer lead",
+          message: `${user.name} revealed seller contact on "${listing.title}".`,
+          link: "/admin",
+        });
       } else {
         await dbExecute(
           `UPDATE contact_leads

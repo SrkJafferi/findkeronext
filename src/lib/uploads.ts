@@ -96,6 +96,23 @@ export async function saveListingVideo(file: File): Promise<string> {
   return `/api/uploads/videos/${filename}`;
 }
 
+export async function saveStoreLogo(file: File): Promise<string> {
+  if (file.size > MAX_FILE_SIZE) {
+    throw new Error(`Logo "${file.name}" exceeds the 5 MB limit.`);
+  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  const detected = detectImageExtension(buf);
+  if (!detected) {
+    throw new Error(`File "${file.name}" is not a valid JPG, PNG, WebP, or GIF image.`);
+  }
+
+  const logosDir = path.join(getUploadsDir(), "logos");
+  await fs.mkdir(logosDir, { recursive: true });
+  const filename = `${crypto.randomUUID()}.${detected.ext}`;
+  await fs.writeFile(path.join(logosDir, filename), buf);
+  return `/api/uploads/logos/${filename}`;
+}
+
 export async function saveReceiptImage(file: File): Promise<string> {
   if (file.size > MAX_FILE_SIZE) {
     throw new Error(`Receipt "${file.name}" exceeds the 5 MB limit.`);

@@ -24,7 +24,7 @@ export interface PublicListing {
   videoUrl: string | null;
   attributes: Record<string, string>;
   packageTier: PackageTier;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "sold";
   verified: boolean;
   rating: number;
   reviewsCount: number;
@@ -54,7 +54,7 @@ interface ListingRow extends RowDataPacket {
   video_url?: string | null;
   attributes_json?: string | null;
   package_tier: PackageTier;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "sold";
   verified: number;
   rating: number | string;
   reviews_count: number;
@@ -357,6 +357,7 @@ export interface SellerProfile {
   activeListings: number;
   avgRating: number;
   totalReviews: number;
+  storeSlug: string | null;
 }
 
 export async function getSellerProfile(sellerId: string): Promise<SellerProfile | null> {
@@ -372,9 +373,11 @@ export async function getSellerProfile(sellerId: string): Promise<SellerProfile 
       active_listings: number;
       avg_rating: number | string | null;
       total_reviews: number | string | null;
+      store_slug: string | null;
     })[]
   >(
     `SELECT u.id, u.name, u.business_name, u.verified, u.package_tier, u.city, u.created_at,
+            u.store_slug,
             (SELECT COUNT(*) FROM listings l
               WHERE l.seller_id = u.id AND l.status = 'approved') AS active_listings,
             (SELECT CASE WHEN COALESCE(SUM(l.reviews_count), 0) > 0
@@ -403,6 +406,7 @@ export async function getSellerProfile(sellerId: string): Promise<SellerProfile 
     activeListings: Number(row.active_listings) || 0,
     avgRating: Number(row.avg_rating) || 0,
     totalReviews: Number(row.total_reviews) || 0,
+    storeSlug: row.store_slug,
   };
 }
 

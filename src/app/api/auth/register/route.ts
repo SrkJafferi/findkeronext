@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { createUserSession, hashPassword } from "@/lib/auth";
+import { generateUniqueStoreSlug } from "@/lib/store";
 import { checkRateLimit, getClientIp, tooManyRequests } from "@/lib/rate-limit";
 import type { PackageTier } from "@/lib/constants";
 
@@ -60,11 +61,13 @@ export async function POST(req: Request) {
     const passwordHash = hashPassword(password);
     // New sellers start on Basic (free) immediately; if they chose Featured/Premium, create a package request for Admin approval.
     const pendingUpgrade = role === "seller" && desiredPackage !== "basic";
+    const storeSlug =
+      role === "seller" ? await generateUniqueStoreSlug(businessName || name) : null;
 
     await dbExecute(
       `INSERT INTO users
-        (id, name, email, phone, city, role, package_tier, package_status, requested_package, business_name, verified, password_hash)
-       VALUES (?, ?, ?, ?, ?, ?, 'basic', ?, ?, ?, 0, ?)`,
+        (id, name, email, phone, city, role, package_tier, package_status, requested_package, business_name, store_slug, verified, password_hash)
+       VALUES (?, ?, ?, ?, ?, ?, 'basic', ?, ?, ?, ?, 0, ?)`,
       [
         userId,
         name,
@@ -75,6 +78,7 @@ export async function POST(req: Request) {
         pendingUpgrade ? "pending_upgrade" : "active",
         pendingUpgrade ? desiredPackage : null,
         businessName,
+        storeSlug,
         passwordHash,
       ]
     );
@@ -103,6 +107,7 @@ export async function POST(req: Request) {
           requestedPackage: pendingUpgrade ? desiredPackage : null,
           businessName,
           verified: false,
+          storeSlug,
         },
       },
       { status: 201 }
