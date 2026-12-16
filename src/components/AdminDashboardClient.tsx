@@ -25,6 +25,7 @@ import {
   Star,
   Tags,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -279,7 +280,25 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editListingId, setEditListingId] = useState<string | null>(null);
   const [editUserId, setEditUserId] = useState<string | null>(null);
+  const [createForUserId, setCreateForUserId] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [uploadingListingImages, setUploadingListingImages] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+
+  // Add User / Seller modal state
+  const [addUserOpen, setAddUserOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newBizName, setNewBizName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newCity, setNewCity] = useState("Karachi");
+  const [newRole, setNewRole] = useState<"buyer" | "seller" | "admin">("seller");
+  const [newPassword, setNewPassword] = useState("");
+  const [newTier, setNewTier] = useState<PackageTier>("basic");
+  const [newVerified, setNewVerified] = useState(true);
+  const [newWithListing, setNewWithListing] = useState(true);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [addUserError, setAddUserError] = useState<string | null>(null);
 
   // Listing fields
   const [elTitle, setElTitle] = useState("");
@@ -307,6 +326,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [euRole, setEuRole] = useState<"buyer" | "seller" | "admin">("seller");
   const [euTier, setEuTier] = useState<PackageTier>("basic");
   const [euVerified, setEuVerified] = useState(false);
+  const [euPassword, setEuPassword] = useState("");
 
   function showToast(msg: string) {
     setToast(msg);
@@ -583,6 +603,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     const resolvedUser =
       userRow || (listing ? data?.users.find((u) => u.id === listing.sellerId) ?? null : null);
 
+    setCreateForUserId(null);
+    setCreateError(null);
+    setEuPassword("");
     setEditListingId(listing ? listing.id : null);
     if (listing) {
       setElTitle(listing.title);
@@ -620,6 +643,132 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     setEditModalOpen(true);
   }
 
+  function openAddUserModal() {
+    setNewName("");
+    setNewBizName("");
+    setNewEmail("");
+    setNewPhone("");
+    setNewCity("Karachi");
+    setNewRole("seller");
+    setNewPassword("");
+    setNewTier("basic");
+    setNewVerified(true);
+    setNewWithListing(true);
+    setAddUserError(null);
+    setAddUserOpen(true);
+  }
+
+  function generateStrongPassword() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    const arr = new Uint32Array(12);
+    window.crypto.getRandomValues(arr);
+    let out = "";
+    for (let i = 0; i < 12; i += 1) out += chars[arr[i] % chars.length];
+    setNewPassword(out);
+  }
+
+  async function createAdminUser(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingUser(true);
+    setAddUserError(null);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newName,
+          businessName: newRole === "buyer" ? "" : newBizName,
+          email: newEmail,
+          phone: newPhone,
+          city: newCity,
+          role: newRole,
+          password: newPassword,
+          packageTier: newRole === "buyer" ? "basic" : newTier,
+          verified: newVerified,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAddUserError(json?.error || "Could not create user.");
+        return;
+      }
+      const createdUser = json?.user as AdminUserRow | undefined;
+      setAddUserOpen(false);
+      showToast(
+        `${createdUser?.businessName || createdUser?.name || newName} created${newVerified ? " & verified" : ""}.`
+      );
+      await loadData();
+      if (newWithListing && createdUser && createdUser.role !== "buyer") {
+        openCreateListingModal(createdUser);
+      }
+    } catch {
+      setAddUserError("Network error while creating user.");
+    } finally {
+      setCreatingUser(false);
+    }
+  }
+
+  function openCreateListingModal(seller: AdminUserRow) {
+    const majors = (data?.categories ?? []).filter((c) => !c.parentId && c.isActive);
+    const firstCat = majors[0]?.id || CATEGORIES[0]?.id || "retail-wholesale";
+    const firstSub =
+      (data?.categories ?? []).find((c) => c.parentId === firstCat && c.isActive)?.id || "";
+    setCreateForUserId(seller.id);
+    setCreateError(null);
+    setEditListingId(null);
+    setEditUserId(null);
+    setElTitle("");
+    setElCat(firstCat);
+    setElSubcat(firstSub);
+    setElCity(seller.city || "Karachi");
+    setElArea("");
+    setElPhone(seller.phone || "");
+    setElPrice("");
+    setElUnit("");
+    setElCond("new");
+    setElDesc("");
+    setElImages([]);
+    setElVideoUrl("");
+    setElStatus("approved");
+    setElTier(seller.packageTier || "basic");
+    setElVerified(Boolean(seller.verified));
+    setEditModalOpen(true);
+  }
+
+  async function handleAdminListingImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    const available = 10 - elImages.length;
+    if (available <= 0) {
+      setCreateError("Maximum 10 photos per listing.");
+      return;
+    }
+    setUploadingListingImages(true);
+    setCreateError(null);
+    try {
+      const uploaded: string[] = [];
+      for (const file of files.slice(0, available)) {
+        const fd = new FormData();
+        fd.append("files", file);
+        const res = await fetch("/api/uploads", { method: "POST", body: fd });
+        const json = await res.json().catch(() => null);
+        if (!res.ok) {
+          setCreateError(json?.error || "Photo upload failed.");
+          break;
+        }
+        if (Array.isArray(json?.urls)) uploaded.push(...(json.urls as string[]));
+      }
+      if (uploaded.length > 0) {
+        setElImages((prev) => [...prev, ...uploaded].slice(0, 10));
+      }
+    } catch {
+      setCreateError("Photo upload failed.");
+    } finally {
+      setUploadingListingImages(false);
+    }
+  }
+
   async function saveCompleteConfig(e: React.FormEvent) {
     e.preventDefault();
     setSavingConfig(true);
@@ -650,6 +799,42 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
           showToast("Failed to save listing settings");
           return;
         }
+      } else if (createForUserId) {
+        setCreateError(null);
+        const lRes = await fetch("/api/admin/listings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sellerId: createForUserId,
+            title: elTitle,
+            category: elCat,
+            subcategory: elSubcat,
+            city: elCity,
+            area: elArea,
+            phone: elPhone,
+            price: elPrice === "" ? null : Number(elPrice),
+            unit: elUnit,
+            itemCondition: elCond,
+            description: elDesc,
+            images: elImages,
+            videoUrl: elVideoUrl,
+            status: elStatus === "pending" ? "pending" : "approved",
+            packageTier: elTier,
+            verified: elVerified,
+          }),
+        });
+        const lJson = await lRes.json().catch(() => null);
+        if (!lRes.ok) {
+          const msg = lJson?.error || "Failed to create listing";
+          setCreateError(msg);
+          showToast(msg);
+          return;
+        }
+        setCreateForUserId(null);
+        setEditModalOpen(false);
+        showToast(lJson?.message || "Listing created!");
+        await loadData();
+        return;
       }
 
       if (editUserId) {
@@ -665,10 +850,12 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
             role: euRole,
             packageTier: euTier,
             verified: euVerified,
+            ...(euPassword.trim() ? { password: euPassword } : {}),
           }),
         });
         if (!uRes.ok) {
-          showToast("Failed to save user settings");
+          const uJson = await uRes.json().catch(() => null);
+          showToast(uJson?.error || "Failed to save user settings");
           return;
         }
       }
@@ -2580,13 +2767,24 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
 
             {view === "users" && (
               <div className="space-y-6">
-                <div>
-                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
-                    Users &amp; Seller Packages
-                  </h1>
-                  <p className="text-sm text-[#6c7791]">
-                    Approve plan upgrades and add-on orders, and manage verified sellers.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                      Users &amp; Seller Packages
+                    </h1>
+                    <p className="text-sm text-[#6c7791]">
+                      Add sellers directly (auto-verified, no email verification), create listings for
+                      them, approve plan upgrades and manage verified sellers.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openAddUserModal}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-sm font-bold cursor-pointer shadow-sm shrink-0"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Add User / Seller
+                  </button>
                 </div>
 
                 {/* Pending Package Requests */}
@@ -2743,7 +2941,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                         <th className="py-3.5 px-4">Package Tier</th>
                         <th className="py-3.5 px-4">Verified</th>
                         <th className="py-3.5 px-4">Activity</th>
-                        <th className="py-3.5 px-4 text-right">Edit</th>
+                        <th className="py-3.5 px-4 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#e6e8ee] text-sm">
@@ -2799,14 +2997,27 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                             )}
                           </td>
                           <td className="py-3.5 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => openConfigModal(null, u)}
-                              title="Edit User Settings"
-                              className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0b1a33] hover:bg-[#f4f6fa] inline-grid place-items-center cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              {u.role !== "buyer" && (
+                                <button
+                                  type="button"
+                                  onClick={() => openCreateListingModal(u)}
+                                  title="Add listing for this seller"
+                                  aria-label={`Add listing for ${u.businessName || u.name}`}
+                                  className="w-8 h-8 rounded-lg border border-[#0f8a5f] text-[#0f8a5f] hover:bg-[#e8f6ef] inline-grid place-items-center cursor-pointer"
+                                >
+                                  <Plus className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openConfigModal(null, u)}
+                                title="Edit User Settings"
+                                className="w-8 h-8 rounded-lg border border-[#e6e8ee] text-[#0b1a33] hover:bg-[#f4f6fa] inline-grid place-items-center cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2920,6 +3131,215 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         </div>
       )}
 
+      {/* ADD USER / SELLER MODAL */}
+      {addUserOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0b1a33]/65 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={createAdminUser}
+            className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 my-auto shadow-2xl space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#e6e8ee] pb-4">
+              <div>
+                <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
+                  Add User / Seller
+                </h2>
+                <p className="text-xs text-[#6c7791]">
+                  Create a seller (or buyer/admin) account directly. Admin-created accounts are
+                  marked verified instantly — no email verification required.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddUserOpen(false)}
+                className="p-2 rounded-xl hover:bg-[#f7f8fb] cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">Account Role *</label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as typeof newRole)}
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                >
+                  <option value="seller">Seller</option>
+                  <option value="buyer">Buyer</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">Full Name *</label>
+                <input
+                  required
+                  minLength={2}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="e.g. Ahmed Khan"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+              {newRole !== "buyer" && (
+                <div>
+                  <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                    Business / Store Name
+                  </label>
+                  <input
+                    value={newBizName}
+                    onChange={(e) => setNewBizName(e.target.value)}
+                    placeholder="e.g. Ahmed Electronics"
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">Email ID *</label>
+                <input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="seller@example.com"
+                  autoComplete="off"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  Phone Number *
+                </label>
+                <input
+                  required
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  placeholder="0300-1234567"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">City</label>
+                <select
+                  value={newCity}
+                  onChange={(e) => setNewCity(e.target.value)}
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                >
+                  {CITIES.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {newRole !== "buyer" && (
+                <div>
+                  <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                    Package Tier
+                  </label>
+                  <select
+                    value={newTier}
+                    onChange={(e) => setNewTier(e.target.value as PackageTier)}
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                  >
+                    <option value="basic">Basic (Free)</option>
+                    <option value="featured">Pro Seller (Rs 500)</option>
+                    <option value="premium">Business Elite (Rs 1,500)</option>
+                  </select>
+                </div>
+              )}
+              <div className={newRole === "buyer" ? "" : "sm:col-span-2"}>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  Login Password *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    autoComplete="new-password"
+                    className="flex-1 min-w-0 border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                  />
+                  <button
+                    type="button"
+                    onClick={generateStrongPassword}
+                    className="px-3.5 py-2.5 rounded-xl border border-[#e6e8ee] text-xs font-bold text-[#0b1a33] hover:bg-[#f4f6fa] cursor-pointer shrink-0"
+                  >
+                    Generate
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#6c7791] mt-1">
+                  Share this password with the seller — they can sign in right away with their email.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 bg-[#f7f8fb] border border-[#e6e8ee] rounded-2xl p-4">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newVerified}
+                  onChange={(e) => setNewVerified(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 accent-[#0f8a5f]"
+                />
+                <span className="text-sm font-semibold text-[#0f1d36]">
+                  Mark as Verified (skips email verification)
+                  <span className="block text-xs font-normal text-[#6c7791]">
+                    Account and all its listings get the Verified badge immediately.
+                  </span>
+                </span>
+              </label>
+              {newRole !== "buyer" && (
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={newWithListing}
+                    onChange={(e) => setNewWithListing(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-[#0f8a5f]"
+                  />
+                  <span className="text-sm font-semibold text-[#0f1d36]">
+                    Add a listing for this {newRole} right after creating the account
+                    <span className="block text-xs font-normal text-[#6c7791]">
+                      Opens the listing form with this seller preselected.
+                    </span>
+                  </span>
+                </label>
+              )}
+            </div>
+
+            {addUserError && (
+              <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                {addUserError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-[#e6e8ee]">
+              <button
+                type="button"
+                onClick={() => setAddUserOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-[#e6e8ee] text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingUser}
+                className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+              >
+                {creatingUser
+                  ? "Creating…"
+                  : newWithListing && newRole !== "buyer"
+                    ? "Create & Add Listing"
+                    : "Create User"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* COMPLETE EDIT LISTING & USER CONFIGURATION MODAL */}
       {editModalOpen && (
         <div className="fixed inset-0 z-50 bg-[#0b1a33]/65 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
@@ -2930,10 +3350,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
             <div className="flex items-center justify-between border-b border-[#e6e8ee] pb-4">
               <div>
                 <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
-                  {editListingId ? "Edit Listing & Seller Configuration" : "Edit User Configuration"}
+                  {editListingId
+                    ? "Edit Listing & Seller Configuration"
+                    : createForUserId
+                      ? "Add Listing for Seller"
+                      : "Edit User Configuration"}
                 </h2>
                 <p className="text-xs text-[#6c7791]">
-                  Configure complete listing settings and user/seller account permissions.
+                  {createForUserId
+                    ? "Create a listing on behalf of this seller. It goes live immediately unless marked pending."
+                    : "Configure complete listing settings and user/seller account permissions."}
                 </p>
               </div>
               <button
@@ -2945,10 +3371,25 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
               </button>
             </div>
 
-            {editListingId && (
+            {createForUserId && (
+              <div className="flex items-center gap-2.5 bg-[#e8f6ef] border border-[#b7e4d0] rounded-xl px-4 py-3 text-sm text-[#0a6b49]">
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span className="font-semibold">
+                  Adding listing for:{" "}
+                  <b>
+                    {(() => {
+                      const seller = data?.users.find((u) => u.id === createForUserId);
+                      return seller ? `${seller.businessName || seller.name} (${seller.email})` : "Seller";
+                    })()}
+                  </b>
+                </span>
+              </div>
+            )}
+
+            {(editListingId || createForUserId) && (
               <div className="space-y-4">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f]">
-                  Listing Configuration
+                  {createForUserId ? "Listing Details" : "Listing Configuration"}
                 </h3>
                 <div>
                   <label className="block text-xs font-bold text-[#3b4863] mb-2">
@@ -2956,7 +3397,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                   </label>
                   {elImages.length === 0 ? (
                     <p className="text-xs text-[#6c7791] bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3.5 py-3">
-                      No images on this listing.
+                      {createForUserId
+                        ? "No photos added yet. Add photos using the button below."
+                        : "No images on this listing."}
                     </p>
                   ) : (
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
@@ -2986,8 +3429,35 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       ))}
                     </div>
                   )}
+                  {createForUserId && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <label
+                        className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-[#0f8a5f] text-[#0f8a5f] hover:bg-[#e8f6ef] text-xs font-bold cursor-pointer ${
+                          uploadingListingImages || elImages.length >= 10
+                            ? "opacity-60 pointer-events-none"
+                            : ""
+                        }`}
+                      >
+                        <Plus className="w-4 h-4" />
+                        {uploadingListingImages ? "Uploading…" : "Add Photos"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          className="hidden"
+                          onChange={handleAdminListingImages}
+                          disabled={uploadingListingImages || elImages.length >= 10}
+                        />
+                      </label>
+                      <span className="text-[11px] text-[#6c7791]">
+                        Up to 10 photos (JPG, PNG, WEBP). {elImages.length}/10 added.
+                      </span>
+                    </div>
+                  )}
                   <p className="text-[11px] text-[#6c7791] mt-2">
-                    Click the X on an image to remove it, then click Save All Settings.
+                    {createForUserId
+                      ? "Click the X on a photo to remove it before publishing."
+                      : "Click the X on an image to remove it, then click Save All Settings."}
                   </p>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -3127,10 +3597,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       onChange={(e) => setElStatus(e.target.value as typeof elStatus)}
                       className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
                     >
-                      <option value="approved">Approved</option>
+                      <option value="approved">
+                        {createForUserId ? "Approved (live immediately)" : "Approved"}
+                      </option>
                       <option value="pending">Pending</option>
-                      <option value="rejected">Rejected</option>
-                      <option value="sold">Sold</option>
+                      {!createForUserId && (
+                        <>
+                          <option value="rejected">Rejected</option>
+                          <option value="sold">Sold</option>
+                        </>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -3266,7 +3742,30 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                     />
                     Verified Seller Account
                   </label>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Reset Password (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={euPassword}
+                      onChange={(e) => setEuPassword(e.target.value)}
+                      placeholder="Leave blank to keep current password (min 8 characters)"
+                      autoComplete="new-password"
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm"
+                    />
+                    <p className="text-[11px] text-[#6c7791] mt-1">
+                      Set a new password here if the seller forgot theirs — they can sign in with it
+                      immediately, no email verification needed.
+                    </p>
+                  </div>
                 </div>
+              </div>
+            )}
+
+            {createError && (
+              <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                {createError}
               </div>
             )}
 
@@ -3283,7 +3782,13 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                 disabled={savingConfig}
                 className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
               >
-                {savingConfig ? "Saving…" : "Save All Settings"}
+                {savingConfig
+                  ? "Saving…"
+                  : createForUserId
+                    ? elStatus === "pending"
+                      ? "Create Listing (Pending)"
+                      : "Publish Listing"
+                    : "Save All Settings"}
               </button>
             </div>
           </form>

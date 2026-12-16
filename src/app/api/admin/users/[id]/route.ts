@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, hashPassword } from "@/lib/auth";
 import { PACKAGES, type BillingCycle, type PackageTier } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
@@ -106,8 +106,29 @@ export async function PATCH(
       params.push(body.name.trim().slice(0, 120));
     }
     if (typeof body.email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim())) {
+      const nextEmail = body.email.trim().toLowerCase();
+      const emailTaken = await dbQuery<RowDataPacket[]>(
+        "SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1",
+        [nextEmail, id]
+      );
+      if (emailTaken.length > 0) {
+        return NextResponse.json(
+          { error: "Another user already uses this email address." },
+          { status: 409 }
+        );
+      }
       updates.push("email = ?");
-      params.push(body.email.trim().toLowerCase());
+      params.push(nextEmail);
+    }
+    if (typeof body.password === "string" && body.password.length > 0) {
+      if (body.password.length < 8) {
+        return NextResponse.json(
+          { error: "Password must be at least 8 characters long." },
+          { status: 400 }
+        );
+      }
+      updates.push("password_hash = ?");
+      params.push(hashPassword(body.password));
     }
     if (typeof body.phone === "string" && body.phone.trim()) {
       updates.push("phone = ?");
