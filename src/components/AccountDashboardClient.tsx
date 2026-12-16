@@ -197,6 +197,12 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
 
   const [user, setUser] = useState<SessionUser>(initialUser);
   const [data, setData] = useState<OverviewResponse | null>(null);
+  const [categoryOptions, setCategoryOptions] = useState<{ id: string; name: string }[]>(
+    CATEGORIES.map((c) => ({ id: c.id, name: c.name }))
+  );
+  const [cityOptions, setCityOptions] = useState<{ name: string }[]>(
+    CITIES.map((c) => ({ name: c.name }))
+  );
   const [loading, setLoading] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [tab, setTab] = useState<
@@ -342,6 +348,32 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
       setLoading(false);
     }
   }, [fetchOverview]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/taxonomy")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json) return;
+        if (Array.isArray(json.categories) && json.categories.length > 0) {
+          setCategoryOptions(
+            json.categories.map((c: { id: string; name: string }) => ({
+              id: String(c.id),
+              name: String(c.name),
+            }))
+          );
+        }
+        if (Array.isArray(json.cities) && json.cities.length > 0) {
+          setCityOptions(
+            json.cities.map((c: { name: string }) => ({ name: String(c.name) }))
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -2558,7 +2590,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     }}
                     className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
                   >
-                    {CATEGORIES.map((c) => (
+                    {categoryOptions.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
@@ -2573,7 +2605,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     onChange={(e) => setFCity(e.target.value)}
                     className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
                   >
-                    {CITIES.map((c) => (
+                    {cityOptions.map((c) => (
                       <option key={c.name} value={c.name}>
                         {c.name}
                       </option>
@@ -2664,7 +2696,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               {getCategoryAttributes(fCategory).length > 0 && (
                 <div>
                   <label className="block text-xs font-bold text-[#3b4863]">
-                    {getCategory(fCategory).name} Specifications (optional)
+                    {categoryOptions.find((c) => c.id === fCategory)?.name ?? getCategory(fCategory).name} Specifications (optional)
                   </label>
                   <p className="text-[11px] text-[#6c7791] mb-2">
                     These details appear in a structured specs grid on your listing page.

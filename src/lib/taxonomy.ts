@@ -157,6 +157,13 @@ export async function getAllTaxonomy(): Promise<{
   };
 }
 
+export async function getActiveCategoryIds(): Promise<Set<string>> {
+  const rows = await dbQuery<RowDataPacket[]>(
+    "SELECT id FROM categories WHERE is_active = 1"
+  );
+  return new Set(rows.map((row) => String(row.id)));
+}
+
 export async function getActiveAttributeDefs(
   categoryId: string
 ): Promise<CategoryAttributeDef[]> {

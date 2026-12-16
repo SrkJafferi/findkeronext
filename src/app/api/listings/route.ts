@@ -3,8 +3,9 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
-import { CATEGORIES, PACKAGES } from "@/lib/constants";
+import { PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { getActiveCategoryIds } from "@/lib/taxonomy";
 import {
   queryApprovedListings,
   queryApprovedListingsPage,
@@ -12,8 +13,6 @@ import {
 } from "@/lib/listings";
 import { notifyAdmins } from "@/lib/notifications";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
-
-const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
 export async function GET(req: Request) {
   try {
@@ -134,7 +133,8 @@ export async function POST(req: Request) {
     if (title.length < 3) {
       return NextResponse.json({ error: "Title must be at least 3 characters." }, { status: 400 });
     }
-    if (!VALID_CATEGORY_IDS.has(category)) {
+    const activeCategoryIds = await getActiveCategoryIds();
+    if (!activeCategoryIds.has(category)) {
       return NextResponse.json({ error: "Please select a valid category." }, { status: 400 });
     }
     if (!city) {

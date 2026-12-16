@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
-import { CATEGORIES, PACKAGES } from "@/lib/constants";
+import { PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { getActiveCategoryIds } from "@/lib/taxonomy";
 import { queryListingById } from "@/lib/listings";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 import { removeListingImageByUrl } from "@/lib/uploads";
-
-const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
 interface ExistingListingRow extends RowDataPacket {
   id: string;
@@ -99,7 +98,8 @@ export async function PATCH(
         : null;
     const attributes = sanitizeAttributes(category, body.attributes);
 
-    if (title.length < 3 || !VALID_CATEGORY_IDS.has(category) || !city || phone.replace(/\D/g, "").length < 10) {
+    const activeCategoryIds = await getActiveCategoryIds();
+    if (title.length < 3 || !activeCategoryIds.has(category) || !city || phone.replace(/\D/g, "").length < 10) {
       return NextResponse.json({ error: "Please check all required listing fields." }, { status: 400 });
     }
 

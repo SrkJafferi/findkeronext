@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
-import { CATEGORIES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { getActiveCategoryIds } from "@/lib/taxonomy";
 import { createNotification } from "@/lib/notifications";
 import { notifyPriceDrop } from "@/lib/alerts";
-
-const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
 export async function PATCH(
   req: Request,
@@ -38,6 +36,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Listing not found." }, { status: 404 });
     }
 
+    const activeCategoryIds = await getActiveCategoryIds();
     const body = await req.json();
     const updates: string[] = [];
     const params: unknown[] = [];
@@ -46,7 +45,7 @@ export async function PATCH(
       updates.push("title = ?");
       params.push(body.title.trim().slice(0, 140));
     }
-    if (typeof body.category === "string" && VALID_CATEGORY_IDS.has(body.category)) {
+    if (typeof body.category === "string" && activeCategoryIds.has(body.category)) {
       updates.push("category = ?");
       params.push(body.category);
     }
@@ -150,7 +149,7 @@ export async function PATCH(
     const nextTitle =
       typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title;
     const nextCategory =
-      typeof body.category === "string" && VALID_CATEGORY_IDS.has(body.category)
+      typeof body.category === "string" && activeCategoryIds.has(body.category)
         ? body.category
         : existing.category;
     const nextCity =

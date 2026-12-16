@@ -2955,7 +2955,12 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       onChange={(e) => setElCat(e.target.value)}
                       className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
                     >
-                      {CATEGORIES.map((c) => (
+                      {((data?.categories?.length ?? 0) > 0
+                        ? data!.categories
+                            .filter((c) => c.isActive || c.id === elCat)
+                            .map((c) => ({ id: c.id, name: c.name }))
+                        : CATEGORIES.map((c) => ({ id: c.id, name: c.name }))
+                      ).map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>
