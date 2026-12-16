@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { dbQuery } from "@/lib/db";
 import { serializeListing } from "@/lib/listings";
+import { getAllTaxonomy } from "@/lib/taxonomy";
 
 export async function GET() {
   try {
@@ -106,7 +107,12 @@ export async function GET() {
        LIMIT 300`
     );
 
+    const taxonomy = await getAllTaxonomy();
+
     return NextResponse.json({
+      categories: taxonomy.categories,
+      cities: taxonomy.cities,
+      attributes: taxonomy.attributes,
       listings: listingsRows.map((r) => serializeListing(r as never, true, true)),
       leads: leadsRows.map((r) => ({
         id: String(r.id),

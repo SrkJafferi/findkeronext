@@ -40,6 +40,20 @@ import {
 } from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
 
+export interface HomeCategory {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  gradient: [string, string];
+}
+
+export interface HomeCity {
+  name: string;
+  gradient: [string, string];
+  image: string | null;
+}
+
 interface MarketplaceHomeProps {
   initialListings: PublicListing[];
   stats: {
@@ -50,6 +64,20 @@ interface MarketplaceHomeProps {
   };
   user: SessionUser | null;
   footerAd?: ActiveAd | null;
+  homeCategories?: HomeCategory[];
+  homeCities?: HomeCity[];
+}
+
+function findHomeCategory(list: HomeCategory[], id: string): HomeCategory {
+  return (
+    list.find((item) => item.id === id) ?? {
+      id,
+      name: getCategory(id).name,
+      shortName: getCategory(id).shortName,
+      description: getCategory(id).description,
+      gradient: getCategory(id).gradient,
+    }
+  );
 }
 
 const TIER_RANK: Record<PackageTier, number> = {
@@ -97,8 +125,23 @@ const HOW_STEPS = [
   },
 ];
 
-export function MarketplaceHome({ initialListings, stats, user, footerAd }: MarketplaceHomeProps) {
+export function MarketplaceHome({
+  initialListings,
+  stats,
+  user,
+  footerAd,
+  homeCategories,
+  homeCities,
+}: MarketplaceHomeProps) {
   const router = useRouter();
+  const categoryList: HomeCategory[] = useMemo(
+    () => (homeCategories && homeCategories.length > 0 ? homeCategories : CATEGORIES),
+    [homeCategories]
+  );
+  const cityList: HomeCity[] = useMemo(
+    () => (homeCities && homeCities.length > 0 ? homeCities : CITIES),
+    [homeCities]
+  );
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
@@ -239,14 +282,14 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return { cats: [], items: [] };
-    const cats = CATEGORIES.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 2);
+    const cats = categoryList.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 2);
     const items = initialListings
       .filter((l) =>
         `${l.title} ${l.description ?? ""} ${l.area ?? ""} ${l.city}`.toLowerCase().includes(q)
       )
       .slice(0, 5);
     return { cats, items };
-  }, [query, initialListings]);
+  }, [query, initialListings, categoryList]);
 
   const activeFiltersCount =
     (minPrice ? 1 : 0) + (maxPrice ? 1 : 0) + (Number(minRating) > 0 ? 1 : 0) + (onlyVerified ? 1 : 0);
@@ -271,7 +314,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
       }
 
       if (tokens.length > 0) {
-        const hay = `${l.title} ${l.description ?? ""} ${l.area ?? ""} ${l.city} ${getCategory(l.category).name}`.toLowerCase();
+        const hay = `${l.title} ${l.description ?? ""} ${l.area ?? ""} ${l.city} ${findHomeCategory(categoryList, l.category).name}`.toLowerCase();
         for (const t of tokens) {
           if (!hay.includes(t)) return false;
         }
@@ -298,6 +341,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
     selectedCategory,
     tab,
     savedIds,
+    categoryList,
     onlyVerified,
     minRating,
     minPrice,
@@ -402,7 +446,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
                   className="flex-1 min-w-0 py-3 text-[15px] font-medium text-[#0f1d36]"
                   options={[
                     { value: "", label: "All cities" },
-                    ...CITIES.map((c) => ({ value: c.name, label: c.name })),
+                    ...cityList.map((c) => ({ value: c.name, label: c.name })),
                   ]}
                 />
               </div>
@@ -470,7 +514,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
               ✓ Verified &amp; Direct
             </span>
             {heroCards.map((item, idx) => {
-              const cat = getCategory(item.category);
+              const cat = findHomeCategory(categoryList, item.category);
               const posClass =
                 idx === 0
                   ? "top-2 right-4 animate-bob"
@@ -671,7 +715,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-          {CATEGORIES.map((cat) => {
+          {categoryList.map((cat) => {
             const count = categoryCounts[cat.id] || 0;
             const active = selectedCategory === cat.id;
             return (
@@ -861,7 +905,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
               onClick={() => setSelectedCategory("")}
               className="inline-flex items-center gap-1 bg-[#e8f6ef] text-[#0a6b49] px-3 py-1 rounded-full text-xs font-bold cursor-pointer"
             >
-              {getCategory(selectedCategory).shortName}
+              {findHomeCategory(categoryList, selectedCategory).shortName}
               <X className="w-3.5 h-3.5" />
             </button>
           )}
@@ -946,7 +990,7 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {CITIES.map((c) => {
+          {cityList.map((c) => {
             const count = cityCounts[c.name] || 0;
             return (
               <button
@@ -962,13 +1006,15 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
                 }}
                 className="group relative h-44 rounded-2xl p-5 text-left text-white flex flex-col justify-end overflow-hidden transition hover:-translate-y-1 hover:shadow-xl cursor-pointer"
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={c.image}
-                  alt={c.name}
-                  loading="lazy"
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                />
+                {c.image && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={c.image}
+                    alt={c.name}
+                    loading="lazy"
+                    className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                  />
+                )}
                 <span className="absolute inset-0 bg-gradient-to-t from-[#0b1a33]/92 via-[#0b1a33]/40 to-black/15" />
                 <b className="font-display text-2xl relative z-10 drop-shadow-sm">{c.name}</b>
                 <span className="text-xs sm:text-sm text-white/90 relative z-10 font-medium">

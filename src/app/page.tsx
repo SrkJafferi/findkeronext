@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { getCurrentUser } from "@/lib/auth";
 import { getActiveAd } from "@/lib/ads";
 import { getMarketplaceStats, queryApprovedListings } from "@/lib/listings";
+import { getAllTaxonomy } from "@/lib/taxonomy";
 import { MarketplaceHome } from "@/components/MarketplaceHome";
 
 export const dynamic = "force-dynamic";
@@ -41,11 +42,29 @@ export const metadata: Metadata = {
 
 export default async function HomePage() {
   const user = await getCurrentUser();
-  const [listings, stats, footerAd] = await Promise.all([
+  const [listings, stats, footerAd, taxonomy] = await Promise.all([
     queryApprovedListings({ limit: 120 }, user),
     getMarketplaceStats(),
     getActiveAd("home_footer"),
+    getAllTaxonomy(),
   ]);
+
+  const homeCategories = taxonomy.categories
+    .filter((cat) => cat.isActive)
+    .map((cat) => ({
+      id: cat.id,
+      name: cat.name,
+      shortName: cat.shortName,
+      description: cat.description || "",
+      gradient: [cat.gradientFrom, cat.gradientTo] as [string, string],
+    }));
+  const homeCities = taxonomy.cities
+    .filter((city) => city.isActive)
+    .map((city) => ({
+      name: city.name,
+      gradient: [city.gradientFrom, city.gradientTo] as [string, string],
+      image: city.image,
+    }));
 
   return (
     <MarketplaceHome
@@ -53,6 +72,8 @@ export default async function HomePage() {
       stats={stats}
       user={user}
       footerAd={footerAd}
+      homeCategories={homeCategories}
+      homeCities={homeCities}
     />
   );
 }

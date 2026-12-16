@@ -20,12 +20,19 @@ import {
   Search,
   ShieldCheck,
   Star,
+  Tags,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import { FindKeroLogo } from "@/components/FindKeroLogo";
 import { NotificationBell } from "@/components/NotificationBell";
+import {
+  AdminTaxonomyManager,
+  type AdminAttribute,
+  type AdminCategory,
+  type AdminCity,
+} from "@/components/AdminTaxonomyManager";
 import type { SessionUser } from "@/lib/auth";
 import {
   AD_PLACEMENTS,
@@ -184,6 +191,9 @@ interface AdminReview {
 }
 
 interface AdminOverview {
+  categories: AdminCategory[];
+  cities: AdminCity[];
+  attributes: AdminAttribute[];
   listings: PublicListing[];
   leads: AdminLead[];
   users: AdminUserRow[];
@@ -209,7 +219,15 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<
-    "overview" | "leads" | "reports" | "listings" | "users" | "ads" | "revenue" | "reviews"
+    | "overview"
+    | "leads"
+    | "reports"
+    | "listings"
+    | "users"
+    | "ads"
+    | "revenue"
+    | "reviews"
+    | "taxonomy"
   >("overview");
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
   const [resolvingAddonId, setResolvingAddonId] = useState<string | null>(null);
@@ -884,6 +902,17 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         setView("revenue");
       },
     },
+    {
+      id: "qa-taxonomy",
+      group: "Quick actions",
+      title: "Categories & Cities",
+      subtitle: "Manage categories, cities and listing attributes",
+      icon: <Tags className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("taxonomy");
+      },
+    },
   ];
   for (const action of quickActions) {
     if (paletteMatch(action.title, action.subtitle)) pushPalette("Quick actions", action);
@@ -1199,6 +1228,22 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
           )}
         </button>
 
+        <button
+          type="button"
+          onClick={() => setView("taxonomy")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "taxonomy"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Tags className="w-4 h-4" />
+          Categories &amp; Cities
+          <span className="ml-auto text-[10px] font-bold text-white/45">
+            {data?.categories.length ?? 0} / {data?.cities.length ?? 0}
+          </span>
+        </button>
+
         <Link
           href="/account?new=1"
           className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold bg-[#ffb627] text-[#0b1a33] hover:brightness-95 transition mb-1"
@@ -1257,7 +1302,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                             ? "Review Moderation"
                             : view === "revenue"
                               ? "Revenue & Invoices"
-                              : "Users & Packages"}
+                              : view === "taxonomy"
+                                ? "Categories, Cities & Attributes"
+                                : "Users & Packages"}
               </b>
             </div>
           </div>
@@ -2347,6 +2394,19 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                   </div>
                 )}
               </div>
+            )}
+
+            {view === "taxonomy" && (
+              <AdminTaxonomyManager
+                categories={data.categories}
+                cities={data.cities}
+                attributes={data.attributes}
+                showToast={showToast}
+                onChanged={async () => {
+                  const json = await fetchAdminOverview();
+                  if (json) setData(json);
+                }}
+              />
             )}
 
             {view === "users" && (

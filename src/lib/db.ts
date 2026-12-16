@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import mysql, { type Pool, type RowDataPacket, type ResultSetHeader } from "mysql2/promise";
+import { CATEGORIES, CITIES, cityToSlug } from "./constants";
+import { CATEGORY_ATTRIBUTES } from "./attributes";
 
 declare global {
   var __fkPool: Pool | undefined;
@@ -1481,6 +1483,115 @@ const MIGRATIONS: Migration[] = [
       await conn.query(
         "ALTER TABLE listing_reviews ADD COLUMN IF NOT EXISTS seller_replied_at DATETIME NULL AFTER seller_reply"
       );
+    },
+  },
+  {
+    id: "013_admin_taxonomy",
+    run: async (conn) => {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS categories (
+          id VARCHAR(60) NOT NULL PRIMARY KEY,
+          name VARCHAR(100) NOT NULL,
+          short_name VARCHAR(60) NOT NULL,
+          description VARCHAR(255) NULL,
+          gradient_from VARCHAR(30) NOT NULL DEFAULT '#0f8a5f',
+          gradient_to VARCHAR(30) NOT NULL DEFAULT '#0b1a33',
+          sort_order INT NOT NULL DEFAULT 0,
+          is_active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_categories_active (is_active, sort_order)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS cities (
+          id VARCHAR(80) NOT NULL PRIMARY KEY,
+          name VARCHAR(100) NOT NULL UNIQUE,
+          image VARCHAR(500) NULL,
+          gradient_from VARCHAR(30) NOT NULL DEFAULT '#0f8a5f',
+          gradient_to VARCHAR(30) NOT NULL DEFAULT '#0b1a33',
+          sort_order INT NOT NULL DEFAULT 0,
+          is_active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_cities_active (is_active, sort_order)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS category_attributes (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          category_id VARCHAR(60) NOT NULL,
+          attr_key VARCHAR(60) NOT NULL,
+          label VARCHAR(120) NOT NULL,
+          placeholder VARCHAR(200) NULL,
+          input_type ENUM('text', 'select') NOT NULL DEFAULT 'text',
+          options_json TEXT NULL,
+          sort_order INT NOT NULL DEFAULT 0,
+          is_active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uniq_category_attr_key (category_id, attr_key),
+          INDEX idx_attrs_category (category_id, sort_order),
+          CONSTRAINT fk_attrs_category FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      for (let i = 0; i < CATEGORIES.length; i++) {
+        const cat = CATEGORIES[i];
+        await conn.query(
+          `INSERT IGNORE INTO categories
+            (id, name, short_name, description, gradient_from, gradient_to, sort_order, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+          [
+            cat.id,
+            cat.name,
+            cat.shortName,
+            cat.description,
+            cat.gradient[0],
+            cat.gradient[1],
+            (i + 1) * 10,
+          ]
+        );
+      }
+
+      for (let i = 0; i < CITIES.length; i++) {
+        const city = CITIES[i];
+        await conn.query(
+          `INSERT IGNORE INTO cities (id, name, image, gradient_from, gradient_to, sort_order, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, 1)`,
+          [
+            cityToSlug(city.name),
+            city.name,
+            city.image,
+            city.gradient[0],
+            city.gradient[1],
+            (i + 1) * 10,
+          ]
+        );
+      }
+
+      for (const [categoryId, defs] of Object.entries(CATEGORY_ATTRIBUTES)) {
+        for (let i = 0; i < defs.length; i++) {
+          const def = defs[i];
+          await conn.query(
+            `INSERT IGNORE INTO category_attributes
+              (id, category_id, attr_key, label, placeholder, input_type, options_json, sort_order, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            [
+              crypto.randomUUID(),
+              categoryId,
+              def.key,
+              def.label,
+              def.placeholder,
+              def.options && def.options.length > 0 ? "select" : "text",
+              def.options && def.options.length > 0 ? JSON.stringify(def.options) : null,
+              (i + 1) * 10,
+            ]
+          );
+        }
+      }
     },
   },
 ];
