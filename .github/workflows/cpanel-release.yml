@@ -57,6 +57,10 @@ jobs:
         env:
           SITE_URL: ${{ vars.SITE_URL }}
           CPANEL_SMOKE_PATH: ${{ vars.CPANEL_SMOKE_PATH }}
+          MARIADB_IMAGE: mirror.gcr.io/library/mariadb:10.11
+          MARIADB_IMAGE_FALLBACK: mariadb:10.11
+          ALMALINUX_IMAGE: mirror.gcr.io/library/almalinux:8.10
+          ALMALINUX_IMAGE_FALLBACK: almalinux:8.10
         run: |
           NET="fk-smoke-${GITHUB_RUN_ID}"
           DB_CID=""
@@ -65,13 +69,33 @@ jobs:
             docker network rm "$NET" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
+          resolve_image() {
+            primary="$1"
+            fallback="$2"
+            if docker pull "$primary" >/dev/null 2>&1; then
+              echo "$primary"
+              return 0
+            fi
+            echo "Could not pull $primary; retrying $fallback" >&2
+            for attempt in 1 2 3; do
+              if docker pull "$fallback" >/dev/null 2>&1; then
+                echo "$fallback"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "Could not pull $primary or $fallback" >&2
+            return 1
+          }
+          DB_IMAGE="$(resolve_image "$MARIADB_IMAGE" "$MARIADB_IMAGE_FALLBACK")"
+          RUNTIME_IMAGE="$(resolve_image "$ALMALINUX_IMAGE" "$ALMALINUX_IMAGE_FALLBACK")"
           docker network create --internal "$NET"
           DB_CID=$(docker run -d --network "$NET" --name "fk-mariadb-${GITHUB_RUN_ID}" \
             -e MARIADB_ROOT_PASSWORD=smoke_root_pw \
             -e MARIADB_DATABASE=findkero_smoke \
             -e MARIADB_USER=fk_smoke \
             -e MARIADB_PASSWORD=fk_smoke_pw \
-            mariadb:10.11)
+            "$DB_IMAGE")
           for i in $(seq 1 30); do
             if docker exec "$DB_CID" mariadb -ufk_smoke -pfk_smoke_pw -e "SELECT 1" findkero_smoke >/dev/null 2>&1; then
               break
@@ -89,7 +113,7 @@ jobs:
             -v "$(command -v node):/usr/local/bin/node:ro" \
             -v "$RUNNER_TEMP/cpanel-smoke:/app" \
             -v "$GITHUB_WORKSPACE/deploy/cpanel-smoke.mjs:/cpanel-smoke.mjs:ro" \
-            almalinux:8.10 bash -euc '
+            "$RUNTIME_IMAGE" bash -euc '
               test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
               test "$(node --version)" = "v22.23.4"
               ulimit -v 8388608
