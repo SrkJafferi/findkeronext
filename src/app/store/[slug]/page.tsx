@@ -43,6 +43,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
     store.about || `${name} listings and services in ${store.city} on FindKero.`
   ).slice(0, 155);
   const image = absoluteUrl(store.logoUrl, site);
+  const ogImage = image || `${site}/og-image.jpg`;
   return {
     title,
     description,
@@ -52,7 +53,21 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
       description,
       url,
       type: "website",
-      ...(image ? { images: [{ url: image, alt: name }] } : {}),
+      siteName: "FindKero",
+      locale: "en_PK",
+      images: [
+        {
+          url: ogImage,
+          alt: name,
+          ...(image ? {} : { width: 1200, height: 630, type: "image/jpeg" }),
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImage],
     },
   };
 }

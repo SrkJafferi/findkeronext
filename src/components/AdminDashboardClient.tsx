@@ -16,8 +16,10 @@ import {
   Megaphone,
   Package,
   Plus,
+  Receipt,
   Search,
   ShieldCheck,
+  Star,
   Trash2,
   Users,
   X,
@@ -147,6 +149,40 @@ interface AdminAddonOrder {
   businessName: string | null;
 }
 
+interface AdminInvoice {
+  id: string;
+  invoiceNo: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  businessName: string | null;
+  packageTier: PackageTier;
+  billingCycle: string;
+  amount: number;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  createdAt: string;
+}
+
+interface AdminReview {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingCity: string;
+  userId: string | null;
+  reviewerName: string;
+  reviewerEmail: string;
+  rating: number;
+  comment: string;
+  status: "pending" | "approved" | "rejected";
+  sellerReply: string | null;
+  sellerRepliedAt: string | null;
+  createdAt: string;
+}
+
 interface AdminOverview {
   listings: PublicListing[];
   leads: AdminLead[];
@@ -155,6 +191,8 @@ interface AdminOverview {
   reports: AdminReport[];
   ads: AdminAd[];
   addonOrders: AdminAddonOrder[];
+  invoices: AdminInvoice[];
+  reviews: AdminReview[];
 }
 
 interface PaletteItem {
@@ -170,9 +208,12 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"overview" | "leads" | "reports" | "listings" | "users" | "ads">("overview");
+  const [view, setView] = useState<
+    "overview" | "leads" | "reports" | "listings" | "users" | "ads" | "revenue" | "reviews"
+  >("overview");
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
   const [resolvingAddonId, setResolvingAddonId] = useState<string | null>(null);
+  const [moderatingReviewId, setModeratingReviewId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIndex, setPaletteIndex] = useState(0);
@@ -370,6 +411,26 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       }
     } finally {
       setResolvingAddonId(null);
+    }
+  }
+
+  async function moderateReview(id: string, status: "approved" | "rejected") {
+    setModeratingReviewId(id);
+    try {
+      const res = await fetch(`/api/admin/reviews/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        showToast(json.message || "Review updated");
+        await loadData();
+      } else {
+        showToast(json.error || "Could not moderate review");
+      }
+    } finally {
+      setModeratingReviewId(null);
     }
   }
 
@@ -643,6 +704,26 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     () => (data?.addonOrders ?? []).filter((o) => o.status === "pending").length,
     [data]
   );
+  const pendingReviewsCount = useMemo(
+    () => (data?.reviews ?? []).filter((r) => r.status === "pending").length,
+    [data]
+  );
+  const revenueSummary = useMemo(() => {
+    const paidInvoices = (data?.invoices ?? []).filter((i) => i.status === "paid");
+    const approvedAddons = (data?.addonOrders ?? []).filter((o) => o.status === "approved");
+    const packageTotal = paidInvoices.reduce((sum, i) => sum + i.amount, 0);
+    const addonTotal = approvedAddons.reduce((sum, o) => sum + o.amount, 0);
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const thisMonth =
+      paidInvoices
+        .filter((i) => new Date(i.createdAt).getTime() >= monthStart)
+        .reduce((sum, i) => sum + i.amount, 0) +
+      approvedAddons
+        .filter((o) => new Date(o.createdAt).getTime() >= monthStart)
+        .reduce((sum, o) => sum + o.amount, 0);
+    return { packageTotal, addonTotal, total: packageTotal + addonTotal, thisMonth };
+  }, [data]);
   const sampleCount = useMemo(
     () => (data?.listings ?? []).filter((l) => l.isSample).length,
     [data]
@@ -779,6 +860,28 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       action: () => {
         setPaletteOpen(false);
         setView("ads");
+      },
+    },
+    {
+      id: "qa-reviews",
+      group: "Quick actions",
+      title: "Review Moderation",
+      subtitle: "Approve or reject buyer reviews",
+      icon: <Star className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("reviews");
+      },
+    },
+    {
+      id: "qa-revenue",
+      group: "Quick actions",
+      title: "Revenue & Invoices",
+      subtitle: "Manual package and add-on payments",
+      icon: <Receipt className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("revenue");
       },
     },
   ];
@@ -1049,6 +1152,37 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
 
         <button
           type="button"
+          onClick={() => setView("reviews")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "reviews"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Star className="w-4 h-4" />
+          Reviews
+          {pendingReviewsCount > 0 && (
+            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+              {pendingReviewsCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setView("revenue")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "revenue"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Receipt className="w-4 h-4" />
+          Revenue &amp; Invoices
+        </button>
+
+        <button
+          type="button"
           onClick={() => setView("users")}
           className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "users"
@@ -1119,7 +1253,11 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                         ? "Reported Listings"
                         : view === "ads"
                           ? "Advertisements"
-                          : "Users & Packages"}
+                          : view === "reviews"
+                            ? "Review Moderation"
+                            : view === "revenue"
+                              ? "Revenue & Invoices"
+                              : "Users & Packages"}
               </b>
             </div>
           </div>
@@ -1813,6 +1951,305 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       )}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            )}
+
+            {/* REVIEW MODERATION */}
+            {view === "reviews" && (
+              <div className="space-y-5">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                    Review Moderation
+                  </h1>
+                  <p className="text-sm text-[#6c7791]">
+                    Approve genuine buyer reviews and reject spam. Approved reviews update listing
+                    ratings automatically.
+                  </p>
+                </div>
+
+                {!data.reviews.length ? (
+                  <div className="bg-white border border-dashed border-[#c5cad6] rounded-2xl p-12 text-center text-sm text-[#6c7791]">
+                    No reviews submitted yet.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {data.reviews.map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="bg-white border border-[#e6e8ee] rounded-2xl p-5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <b className="text-sm text-[#0f1d36]">{rev.reviewerName}</b>
+                              <span className="text-xs text-[#6c7791]">{rev.reviewerEmail}</span>
+                              <span
+                                className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                                  rev.status === "approved"
+                                    ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                    : rev.status === "rejected"
+                                      ? "bg-[#fdecea] text-[#d92d20]"
+                                      : "bg-[#fff4e0] text-[#b54708]"
+                                }`}
+                              >
+                                {rev.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 mt-1.5">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <Star
+                                  key={star}
+                                  className={`w-3.5 h-3.5 ${
+                                    star <= rev.rating
+                                      ? "fill-[#f5a300] text-[#f5a300]"
+                                      : "text-[#e6e8ee]"
+                                  }`}
+                                />
+                              ))}
+                              <Link
+                                href={`/listings/${rev.listingId}`}
+                                target="_blank"
+                                className="ml-2 text-xs font-bold text-[#0f8a5f] hover:underline"
+                              >
+                                {rev.listingTitle}
+                              </Link>
+                              <span className="text-[11px] text-[#6c7791]">
+                                · {timeAgo(rev.createdAt)}
+                              </span>
+                            </div>
+                            <p className="text-sm text-[#3b4863] mt-2 leading-relaxed">
+                              {rev.comment}
+                            </p>
+                            {rev.sellerReply && (
+                              <p className="text-xs text-[#3b4863] mt-2 bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3 py-2">
+                                <b className="text-[#0f8a5f]">Seller reply:</b> {rev.sellerReply}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={moderatingReviewId === rev.id || rev.status === "approved"}
+                              onClick={() => moderateReview(rev.id, "approved")}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={moderatingReviewId === rev.id || rev.status === "rejected"}
+                              onClick={() => moderateReview(rev.id, "rejected")}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] text-xs font-bold disabled:opacity-40 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* REVENUE & INVOICES (MANUAL PAYMENTS) */}
+            {view === "revenue" && (
+              <div className="space-y-6">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                    Revenue &amp; Invoices
+                  </h1>
+                  <p className="text-sm text-[#6c7791]">
+                    All payments are manual (bank / wallet transfer with receipt verification).
+                    Approved packages and add-on orders are counted below.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-5">
+                    <span className="text-[11px] font-bold uppercase text-[#6c7791]">
+                      Total collected
+                    </span>
+                    <b className="font-display text-2xl sm:text-3xl block mt-1 text-[#0f1d36]">
+                      {formatRs(revenueSummary.total)}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-5">
+                    <span className="text-[11px] font-bold uppercase text-[#6c7791]">
+                      This month
+                    </span>
+                    <b className="font-display text-2xl sm:text-3xl block mt-1 text-[#0f8a5f]">
+                      {formatRs(revenueSummary.thisMonth)}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-5">
+                    <span className="text-[11px] font-bold uppercase text-[#6c7791]">
+                      Package payments
+                    </span>
+                    <b className="font-display text-2xl sm:text-3xl block mt-1 text-[#0f1d36]">
+                      {formatRs(revenueSummary.packageTotal)}
+                    </b>
+                  </div>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl p-5">
+                    <span className="text-[11px] font-bold uppercase text-[#6c7791]">
+                      Add-on payments
+                    </span>
+                    <b className="font-display text-2xl sm:text-3xl block mt-1 text-[#0f1d36]">
+                      {formatRs(revenueSummary.addonTotal)}
+                    </b>
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="font-bold text-base text-[#0f1d36] mb-3 flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-[#0f8a5f]" />
+                    Package Invoices ({data.invoices.length})
+                  </h2>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-x-auto">
+                    <table className="w-full min-w-[860px] text-left border-collapse">
+                      <thead>
+                        <tr className="bg-[#fafbfc] border-b border-[#e6e8ee] text-[11px] uppercase tracking-wider text-[#6c7791]">
+                          <th className="py-3.5 px-4">Invoice</th>
+                          <th className="py-3.5 px-4">Customer</th>
+                          <th className="py-3.5 px-4">Package</th>
+                          <th className="py-3.5 px-4">Payment</th>
+                          <th className="py-3.5 px-4">Period</th>
+                          <th className="py-3.5 px-4">Amount</th>
+                          <th className="py-3.5 px-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e6e8ee] text-sm">
+                        {!data.invoices.length ? (
+                          <tr>
+                            <td colSpan={7} className="py-10 text-center text-[#6c7791]">
+                              No invoices yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          data.invoices.map((inv) => (
+                            <tr key={inv.id} className="hover:bg-[#fafbfc]">
+                              <td className="py-3.5 px-4">
+                                <b className="text-xs text-[#0f1d36]">{inv.invoiceNo}</b>
+                                <span className="block text-[11px] text-[#6c7791]">
+                                  {new Date(inv.createdAt).toLocaleDateString("en-GB")}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-[#3b4863]">
+                                <b className="block text-[#0f1d36]">
+                                  {inv.businessName || inv.userName}
+                                </b>
+                                {inv.userEmail}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs font-semibold text-[#3b4863]">
+                                {PACKAGES[inv.packageTier]?.name || inv.packageTier} ·{" "}
+                                {inv.billingCycle === "annual" ? "Annual" : "Monthly"}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-[#3b4863]">
+                                {inv.paymentMethod || "-"}
+                                {inv.paymentReference ? (
+                                  <span className="block text-[11px] text-[#6c7791]">
+                                    Ref: {inv.paymentReference}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="py-3.5 px-4 text-[11px] text-[#6c7791]">
+                                {new Date(inv.periodStart).toLocaleDateString("en-GB")} -{" "}
+                                {new Date(inv.periodEnd).toLocaleDateString("en-GB")}
+                              </td>
+                              <td className="py-3.5 px-4 font-bold text-xs text-[#0f1d36]">
+                                {formatRs(inv.amount)}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                    inv.status === "paid"
+                                      ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                      : "bg-[#fff4e0] text-[#b54708]"
+                                  }`}
+                                >
+                                  {inv.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="font-bold text-base text-[#0f1d36] mb-3 flex items-center gap-2">
+                    <Megaphone className="w-4 h-4 text-[#0f8a5f]" />
+                    Add-on Orders ({data.addonOrders.length})
+                  </h2>
+                  <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-x-auto">
+                    <table className="w-full min-w-[760px] text-left border-collapse">
+                      <thead>
+                        <tr className="bg-[#fafbfc] border-b border-[#e6e8ee] text-[11px] uppercase tracking-wider text-[#6c7791]">
+                          <th className="py-3.5 px-4">Customer</th>
+                          <th className="py-3.5 px-4">Listing</th>
+                          <th className="py-3.5 px-4">Add-on</th>
+                          <th className="py-3.5 px-4">Payment</th>
+                          <th className="py-3.5 px-4">Amount</th>
+                          <th className="py-3.5 px-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#e6e8ee] text-sm">
+                        {!data.addonOrders.length ? (
+                          <tr>
+                            <td colSpan={6} className="py-10 text-center text-[#6c7791]">
+                              No add-on orders yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          data.addonOrders.map((order) => (
+                            <tr key={order.id} className="hover:bg-[#fafbfc]">
+                              <td className="py-3.5 px-4 text-xs text-[#3b4863]">
+                                <b className="block text-[#0f1d36]">
+                                  {order.businessName || order.userName}
+                                </b>
+                                {order.userEmail}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-[#3b4863]">
+                                {order.listingTitle}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs font-semibold text-[#3b4863]">
+                                {getAddon(order.addonId)?.name || order.addonId}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-[#3b4863]">
+                                {order.paymentMethod || "-"}
+                                {order.paymentReference ? (
+                                  <span className="block text-[11px] text-[#6c7791]">
+                                    Ref: {order.paymentReference}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="py-3.5 px-4 font-bold text-xs text-[#0f1d36]">
+                                {formatRs(order.amount)}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                    order.status === "approved"
+                                      ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                      : order.status === "pending"
+                                        ? "bg-[#fff4e0] text-[#b54708]"
+                                        : "bg-[#fdecea] text-[#d92d20]"
+                                  }`}
+                                >
+                                  {order.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             )}

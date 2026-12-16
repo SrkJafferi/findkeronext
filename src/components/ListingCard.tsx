@@ -5,6 +5,7 @@ import { Check, Crown, Heart, Images, Lock, MapPin, Play, Sparkles, Star, Store 
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { formatRs, getCategory } from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
+import { thumbUrl } from "@/lib/image-url";
 
 interface ListingCardProps {
   listing: PublicListing;
@@ -27,7 +28,7 @@ export function ListingCard({ listing, isSaved, onToggleSave }: ListingCardProps
           {listing.images[0] ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={listing.images[0]}
+              src={thumbUrl(listing.images[0], 480)}
               alt={listing.title}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
               loading="lazy"

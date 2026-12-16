@@ -55,11 +55,26 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const url = `${site}/${resolved.citySlug}/${resolved.categoryId}`;
   const title = `${cat.name} in ${resolved.cityName} - Buy & Sell | FindKero`;
   const description = `Browse verified ${cat.name.toLowerCase()} in ${resolved.cityName}. ${cat.description}. Contact sellers directly on FindKero.`;
+  const ogImage = `${site}/og-image.jpg`;
   return {
     title,
     description,
     alternates: { canonical: url },
-    openGraph: { title, description, url, type: "website" },
+    openGraph: {
+      title,
+      description,
+      url,
+      type: "website",
+      siteName: "FindKero",
+      locale: "en_PK",
+      images: [{ url: ogImage, width: 1200, height: 630, alt: title, type: "image/jpeg" }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImage],
+    },
   };
 }
 

@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { CATEGORIES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
+import { notifyPriceDrop } from "@/lib/alerts";
 
 const VALID_CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
 
@@ -19,8 +20,19 @@ export async function PATCH(
     }
 
     const existingRows = await dbQuery<
-      (RowDataPacket & { seller_id: string; title: string; status: string })[]
-    >("SELECT seller_id, title, status FROM listings WHERE id = ? LIMIT 1", [id]);
+      (
+        RowDataPacket & {
+          seller_id: string;
+          title: string;
+          status: string;
+          price: number | null;
+          category: string;
+          city: string;
+        }
+      )[]
+    >("SELECT seller_id, title, status, price, category, city FROM listings WHERE id = ? LIMIT 1", [
+      id,
+    ]);
     const existing = existingRows[0];
     if (!existing) {
       return NextResponse.json({ error: "Listing not found." }, { status: 404 });
@@ -96,6 +108,36 @@ export async function PATCH(
 
     params.push(id);
     await dbExecute(`UPDATE listings SET ${updates.join(", ")} WHERE id = ?`, params);
+
+    const nextTitle =
+      typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title;
+    const nextCategory =
+      typeof body.category === "string" && VALID_CATEGORY_IDS.has(body.category)
+        ? body.category
+        : existing.category;
+    const nextCity =
+      typeof body.city === "string" && body.city.trim() ? body.city.trim() : existing.city;
+    const nextPrice =
+      body.price !== undefined
+        ? body.price === "" || body.price == null
+          ? null
+          : Math.max(0, Math.round(Number(body.price)))
+        : existing.price == null
+          ? null
+          : Number(existing.price);
+    const nextStatus =
+      typeof body.status === "string" ? body.status : existing.status;
+    if (nextStatus === "approved") {
+      await notifyPriceDrop({
+        listingId: id,
+        sellerId: existing.seller_id,
+        title: nextTitle,
+        category: nextCategory,
+        city: nextCity,
+        oldPrice: existing.price == null ? null : Number(existing.price),
+        newPrice: nextPrice,
+      });
+    }
 
     if (
       typeof body.status === "string" &&

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import sharp from "sharp";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_VIDEO_SIZE = 25 * 1024 * 1024; // 25MB
@@ -51,11 +52,27 @@ export async function saveListingImage(file: File): Promise<string> {
 
   const uploadsDir = path.join(getUploadsDir(), "listings");
   await fs.mkdir(uploadsDir, { recursive: true });
-  const filename = `${crypto.randomUUID()}.${detected.ext}`;
+  let output = buf;
+  let ext = detected.ext;
+  if (detected.ext !== "gif") {
+    try {
+      output = await sharp(buf)
+        .rotate()
+        .resize({ width: 1600, withoutEnlargement: true })
+        .flatten({ background: "#ffffff" })
+        .jpeg({ quality: 82, mozjpeg: true })
+        .toBuffer();
+      ext = "jpg";
+    } catch {
+      output = buf;
+    }
+  }
+  const filename = `${crypto.randomUUID()}.${ext}`;
   const fullPath = path.join(uploadsDir, filename);
-  await fs.writeFile(fullPath, buf);
+  await fs.writeFile(fullPath, output);
   return `/api/uploads/listings/${filename}`;
 }
+
 
 export async function removeListingImageByUrl(url: string): Promise<void> {
   const prefix = "/api/uploads/listings/";

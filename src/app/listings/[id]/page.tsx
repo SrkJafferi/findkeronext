@@ -19,6 +19,8 @@ interface ReviewRow extends RowDataPacket {
   rating: number;
   comment: string;
   verified_buyer: number;
+  seller_reply: string | null;
+  seller_replied_at: Date | string | null;
   created_at: Date | string;
 }
 
@@ -48,7 +50,13 @@ export async function generateMetadata({
     listing.description ||
     `${listing.title} in ${listing.area ? `${listing.area}, ` : ""}${listing.city} on FindKero.`
   ).slice(0, 155);
-  const image = absoluteImageUrl(listing.images[0], site);
+  const rawImage = absoluteImageUrl(listing.images[0], site);
+  const image = rawImage
+    ? rawImage.startsWith(`${site}/api/uploads/listings/`)
+      ? `${rawImage}?w=1200`
+      : rawImage
+    : null;
+  const ogImage = image || `${site}/og-image.jpg`;
   const url = `${site}/listings/${listing.id}`;
 
   return {
@@ -60,13 +68,21 @@ export async function generateMetadata({
       description,
       url,
       type: "website",
-      ...(image ? { images: [{ url: image, alt: listing.title }] } : {}),
+      siteName: "FindKero",
+      locale: "en_PK",
+      images: [
+        {
+          url: ogImage,
+          alt: listing.title,
+          ...(image ? {} : { width: 1200, height: 630, type: "image/jpeg" }),
+        },
+      ],
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      ...(image ? { images: [image] } : {}),
+      images: [ogImage],
     },
   };
 }
@@ -94,11 +110,12 @@ export default async function ListingDetailPage({
       queryApprovedListings({ category: listing.category, city: listing.city, limit: 8 }, user),
       queryApprovedListings({ category: listing.category, limit: 8 }, user),
       dbQuery<ReviewRow[]>(
-        `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment, r.created_at,
+        `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment,
+                r.seller_reply, r.seller_replied_at, r.created_at,
                 CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS verified_buyer
          FROM listing_reviews r
          LEFT JOIN contact_leads cl ON cl.listing_id = r.listing_id AND cl.buyer_id = r.user_id
-         WHERE r.listing_id = ?
+         WHERE r.listing_id = ? AND r.status = 'approved'
          ORDER BY r.created_at DESC
          LIMIT 100`,
         [id]
@@ -126,6 +143,13 @@ export default async function ListingDetailPage({
     rating: Number(r.rating),
     comment: r.comment,
     verifiedBuyer: Boolean(r.verified_buyer),
+    sellerReply: r.seller_reply,
+    sellerRepliedAt:
+      r.seller_replied_at instanceof Date
+        ? r.seller_replied_at.toISOString()
+        : r.seller_replied_at
+          ? String(r.seller_replied_at)
+          : null,
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
   }));
 

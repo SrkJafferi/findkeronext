@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, MapPin, Search, SlidersHorizontal, X } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, MapPin, Search, SlidersHorizontal, X } from "lucide-react";
 import { ListingCard } from "@/components/ListingCard";
 import { getCategoryAttributes } from "@/lib/attributes";
 import type { SessionUser } from "@/lib/auth";
@@ -58,6 +58,36 @@ export function SearchClient({
     () => new Set(initialListings.filter((l) => l.isSaved).map((l) => l.id))
   );
   const [toast, setToast] = useState<string | null>(null);
+  const [savingSearch, setSavingSearch] = useState(false);
+
+  async function handleSaveSearch() {
+    if (!user) {
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      router.push(`/login?next=${encodeURIComponent(currentPath)}`);
+      return;
+    }
+    setSavingSearch(true);
+    try {
+      const res = await fetch("/api/account/saved-searches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          q: filters.q,
+          category: lockedCategory ? "" : filters.category,
+          city: lockedCity ? "" : filters.city,
+          minPrice: filters.minPrice,
+          maxPrice: filters.maxPrice,
+          verified: filters.verified,
+        }),
+      });
+      const data = await res.json();
+      showToast(res.ok ? data.message || "Search saved!" : data.error || "Could not save search.");
+    } catch {
+      showToast("Could not save search. Check your connection.");
+    } finally {
+      setSavingSearch(false);
+    }
+  }
 
   function showToast(msg: string) {
     setToast(msg);
@@ -185,6 +215,20 @@ export function SearchClient({
             Search
           </button>
         </form>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-[#6c7791]">
+            Save this search and get a notification when matching listings drop in price.
+          </p>
+          <button
+            type="button"
+            onClick={handleSaveSearch}
+            disabled={savingSearch}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] disabled:opacity-60 cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5 text-[#0f8a5f]" />
+            {savingSearch ? "Saving…" : "Save this search"}
+          </button>
+        </div>
       </div>
 
       {/* FILTERS + RESULTS */}

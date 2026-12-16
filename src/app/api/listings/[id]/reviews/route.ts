@@ -13,6 +13,8 @@ export interface ListingReview {
   rating: number;
   comment: string;
   verifiedBuyer: boolean;
+  sellerReply?: string | null;
+  sellerRepliedAt?: string | null;
   createdAt: string;
 }
 
@@ -23,6 +25,8 @@ interface ReviewRow extends RowDataPacket {
   reviewer_name: string;
   rating: number;
   comment: string;
+  seller_reply: string | null;
+  seller_replied_at: Date | string | null;
   created_at: Date | string;
 }
 
@@ -32,9 +36,10 @@ export async function GET(
 ) {
   const { id } = await context.params;
   const rows = await dbQuery<ReviewRow[]>(
-    `SELECT id, listing_id, user_id, reviewer_name, rating, comment, created_at
+    `SELECT id, listing_id, user_id, reviewer_name, rating, comment,
+            seller_reply, seller_replied_at, created_at
      FROM listing_reviews
-     WHERE listing_id = ?
+     WHERE listing_id = ? AND status = 'approved'
      ORDER BY created_at DESC
      LIMIT 100`,
     [id]
@@ -48,6 +53,13 @@ export async function GET(
     rating: Number(r.rating),
     comment: r.comment,
     verifiedBuyer: false,
+    sellerReply: r.seller_reply,
+    sellerRepliedAt:
+      r.seller_replied_at instanceof Date
+        ? r.seller_replied_at.toISOString()
+        : r.seller_replied_at
+          ? String(r.seller_replied_at)
+          : null,
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
   }));
 
@@ -133,8 +145,8 @@ export async function POST(
     const reviewId = crypto.randomUUID();
     try {
       await dbExecute(
-        `INSERT INTO listing_reviews (id, listing_id, user_id, reviewer_name, rating, comment)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO listing_reviews (id, listing_id, user_id, reviewer_name, rating, comment, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
         [reviewId, id, user.id, user.name, rating, comment]
       );
     } catch (error) {
@@ -148,11 +160,12 @@ export async function POST(
     }
 
     const [stats] = await dbQuery<RowDataPacket[]>(
-      "SELECT AVG(rating) AS avg_rating, COUNT(*) AS total FROM listing_reviews WHERE listing_id = ?",
+      `SELECT COALESCE(AVG(rating), 0) AS avg_rating, COUNT(*) AS total
+       FROM listing_reviews WHERE listing_id = ? AND status = 'approved'`,
       [id]
     );
-    const avg = Number(stats?.avg_rating ?? rating);
-    const total = Number(stats?.total ?? 1);
+    const avg = Number(stats?.avg_rating ?? 0);
+    const total = Number(stats?.total ?? 0);
 
     await dbExecute(
       "UPDATE listings SET rating = ?, reviews_count = ? WHERE id = ?",
@@ -169,10 +182,14 @@ export async function POST(
           rating,
           comment,
           verifiedBuyer: true,
+          sellerReply: null,
+          sellerRepliedAt: null,
           createdAt: new Date().toISOString(),
         },
+        pending: true,
         rating: Number(avg.toFixed(2)),
         reviewsCount: total,
+        message: "Thanks! Your review was submitted and is waiting for moderation.",
       },
       { status: 201 }
     );

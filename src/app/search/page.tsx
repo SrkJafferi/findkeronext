@@ -34,10 +34,27 @@ export async function generateMetadata({
     ? `Find ${state.q} listings${state.city ? ` in ${state.city}` : " across Pakistan"} on FindKero with verified sellers and direct call and WhatsApp contact.`
     : `Search ${state.category ? getCategory(state.category).name.toLowerCase() : "products, property, cars, jobs and services"}${state.city ? ` in ${state.city}` : " across Pakistan"} on FindKero. Filter by city, price, rating and specifications.`;
 
+  const site = (process.env.SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+  const ogImage = `${site}/og-image.jpg`;
+
   return {
     title,
     description,
     robots: { index: !state.q, follow: true },
+    openGraph: {
+      title,
+      description,
+      type: "website",
+      siteName: "FindKero",
+      locale: "en_PK",
+      images: [{ url: ogImage, width: 1200, height: 630, alt: title, type: "image/jpeg" }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImage],
+    },
   };
 }
 

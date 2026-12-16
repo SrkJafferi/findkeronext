@@ -137,6 +137,8 @@ export function ListingDetailClient({
   const [reviewComment, setReviewComment] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [replySubmittingId, setReplySubmittingId] = useState<string | null>(null);
 
   const touchStartX = useRef<number | null>(null);
 
@@ -278,16 +280,54 @@ export function ListingDetailClient({
         setReviewError(data.error || "Could not post review.");
         return;
       }
-      setReviews((prev) => [data.review, ...prev]);
+      if (!data.pending) {
+        setReviews((prev) => [data.review, ...prev]);
+      }
       setAvgRating(data.rating);
       setReviewsCount(data.reviewsCount);
       setReviewComment("");
       setReviewRating(5);
-      showToast("Thank you! Your review has been posted.");
+      showToast(data.message || "Thank you! Your review has been posted.");
     } catch {
       setReviewError("Network error. Please try again.");
     } finally {
       setSubmittingReview(false);
+    }
+  }
+
+  async function handleSellerReply(e: React.FormEvent, reviewId: string) {
+    e.preventDefault();
+    const reply = (replyDraft[reviewId] ?? "").trim();
+    if (!reply) return;
+    setReplySubmittingId(reviewId);
+    try {
+      const res = await fetch(`/api/reviews/${reviewId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reply }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Could not post reply.");
+        return;
+      }
+      setReviews((prev) =>
+        prev.map((item) =>
+          item.id === reviewId
+            ? {
+                ...item,
+                sellerReply: data.sellerReply ?? reply,
+                sellerRepliedAt: data.sellerRepliedAt ?? new Date().toISOString(),
+              }
+            : item
+        )
+      );
+      setReplyDraft((prev) => ({ ...prev, [reviewId]: "" }));
+      showToast("Reply posted.");
+    } catch {
+      showToast("Network error while posting reply.");
+    } finally {
+      setReplySubmittingId(null);
     }
   }
 
@@ -919,7 +959,10 @@ export function ListingDetailClient({
                     {reviewError && (
                       <p className="text-xs font-semibold text-[#d92d20]">{reviewError}</p>
                     )}
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-[#6c7791]">
+                        Reviews appear publicly after moderation.
+                      </p>
                       <button
                         type="submit"
                         disabled={submittingReview}
@@ -969,6 +1012,39 @@ export function ListingDetailClient({
                         ))}
                       </div>
                       <p className="text-sm text-[#3b4863] pl-9 leading-relaxed">{rev.comment}</p>
+                      {rev.sellerReply && (
+                        <div className="ml-9 mt-2.5 rounded-xl bg-[#f7f8fb] border border-[#e6e8ee] px-3.5 py-2.5">
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0f8a5f] mb-0.5">
+                            Seller response
+                          </p>
+                          <p className="text-sm text-[#3b4863] leading-relaxed">{rev.sellerReply}</p>
+                        </div>
+                      )}
+                      {isOwner && !rev.sellerReply && (
+                        <form
+                          onSubmit={(e) => handleSellerReply(e, rev.id)}
+                          className="ml-9 mt-2.5 flex flex-col sm:flex-row gap-2"
+                        >
+                          <input
+                            value={replyDraft[rev.id] ?? ""}
+                            onChange={(e) =>
+                              setReplyDraft((prev) => ({ ...prev, [rev.id]: e.target.value }))
+                            }
+                            maxLength={1000}
+                            placeholder="Write a public reply as the seller…"
+                            className="flex-1 bg-white border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none focus:border-[#0f8a5f]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={
+                              replySubmittingId === rev.id || !(replyDraft[rev.id] ?? "").trim()
+                            }
+                            className="px-4 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                          >
+                            {replySubmittingId === rev.id ? "Posting…" : "Reply"}
+                          </button>
+                        </form>
+                      )}
                     </div>
                   ))}
                 </div>

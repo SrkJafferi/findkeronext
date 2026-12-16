@@ -84,6 +84,28 @@ export async function GET() {
        LIMIT 200`
     );
 
+    const invoiceRows = await dbQuery<RowDataPacket[]>(
+      `SELECT pi.id, pi.invoice_no, pi.user_id, pi.package_tier, pi.billing_cycle, pi.amount,
+              pi.payment_method, pi.payment_reference, pi.period_start, pi.period_end, pi.status,
+              pi.created_at, u.name AS user_name, u.email AS user_email, u.business_name
+       FROM package_invoices pi
+       JOIN users u ON u.id = pi.user_id
+       ORDER BY pi.created_at DESC
+       LIMIT 500`
+    );
+
+    const reviewRows = await dbQuery<RowDataPacket[]>(
+      `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment,
+              r.status, r.seller_reply, r.seller_replied_at, r.created_at,
+              l.title AS listing_title, l.city AS listing_city,
+              u.email AS reviewer_email
+       FROM listing_reviews r
+       JOIN listings l ON l.id = r.listing_id
+       LEFT JOIN users u ON u.id = r.user_id
+       ORDER BY FIELD(r.status, 'pending', 'approved', 'rejected'), r.created_at DESC
+       LIMIT 300`
+    );
+
     return NextResponse.json({
       listings: listingsRows.map((r) => serializeListing(r as never, true, true)),
       leads: leadsRows.map((r) => ({
@@ -196,6 +218,43 @@ export async function GET() {
         userName: String(r.user_name),
         userEmail: String(r.user_email),
         businessName: r.business_name ? String(r.business_name) : null,
+      })),
+      invoices: invoiceRows.map((r) => ({
+        id: String(r.id),
+        invoiceNo: String(r.invoice_no),
+        userId: String(r.user_id),
+        userName: String(r.user_name),
+        userEmail: String(r.user_email),
+        businessName: r.business_name ? String(r.business_name) : null,
+        packageTier: String(r.package_tier),
+        billingCycle: String(r.billing_cycle || "monthly"),
+        amount: Number(r.amount),
+        paymentMethod: r.payment_method ? String(r.payment_method) : null,
+        paymentReference: r.payment_reference ? String(r.payment_reference) : null,
+        periodStart: r.period_start instanceof Date ? r.period_start.toISOString() : String(r.period_start),
+        periodEnd: r.period_end instanceof Date ? r.period_end.toISOString() : String(r.period_end),
+        status: String(r.status),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+      reviews: reviewRows.map((r) => ({
+        id: String(r.id),
+        listingId: String(r.listing_id),
+        listingTitle: String(r.listing_title),
+        listingCity: String(r.listing_city),
+        userId: r.user_id ? String(r.user_id) : null,
+        reviewerName: String(r.reviewer_name),
+        reviewerEmail: r.reviewer_email ? String(r.reviewer_email) : "",
+        rating: Number(r.rating),
+        comment: String(r.comment),
+        status: String(r.status),
+        sellerReply: r.seller_reply ? String(r.seller_reply) : null,
+        sellerRepliedAt:
+          r.seller_replied_at instanceof Date
+            ? r.seller_replied_at.toISOString()
+            : r.seller_replied_at
+              ? String(r.seller_replied_at)
+              : null,
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
       })),
     });
   } catch (error) {

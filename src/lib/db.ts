@@ -1458,6 +1458,31 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: "012_saved_searches_review_moderation",
+    run: async (conn) => {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS saved_searches (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          label VARCHAR(200) NOT NULL,
+          query_json TEXT NOT NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_saved_searches_user (user_id, created_at),
+          CONSTRAINT fk_saved_searches_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await conn.query(
+        "ALTER TABLE listing_reviews ADD COLUMN IF NOT EXISTS status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER comment"
+      );
+      await conn.query(
+        "ALTER TABLE listing_reviews ADD COLUMN IF NOT EXISTS seller_reply VARCHAR(1000) NULL AFTER status"
+      );
+      await conn.query(
+        "ALTER TABLE listing_reviews ADD COLUMN IF NOT EXISTS seller_replied_at DATETIME NULL AFTER seller_reply"
+      );
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {

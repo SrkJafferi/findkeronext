@@ -153,10 +153,18 @@ interface AddonOrderRow {
   createdAt: string;
 }
 
+interface SavedSearchItem {
+  id: string;
+  label: string;
+  query: Record<string, unknown>;
+  createdAt: string;
+}
+
 interface OverviewResponse {
   user: SessionUser;
   myListings: PublicListing[];
   savedListings: PublicListing[];
+  savedSearches: SavedSearchItem[];
   contactedListings: ContactedItem[];
   sellerLeads: SellerLeadItem[];
   packageRequests: PackageRequestRow[];
@@ -291,6 +299,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [profileCity, setProfileCity] = useState(initialUser.city);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [deletingSearchId, setDeletingSearchId] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -641,6 +650,33 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     } finally {
       setSubmittingUpgrade(false);
     }
+  }
+
+  async function handleDeleteSavedSearch(id: string) {
+    setDeletingSearchId(id);
+    try {
+      const res = await fetch(`/api/account/saved-searches?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      showToast(res.ok ? json.message || "Saved search removed." : json.error || "Could not remove saved search.");
+      if (res.ok) await loadOverview();
+    } catch {
+      showToast("Network error while removing saved search.");
+    } finally {
+      setDeletingSearchId(null);
+    }
+  }
+
+  function savedSearchHref(query: Record<string, unknown>): string {
+    const qs = new URLSearchParams();
+    for (const key of ["q", "category", "city", "minPrice", "maxPrice"]) {
+      const value = query[key];
+      if (value != null && String(value) !== "") qs.set(key, String(value));
+    }
+    if (query.verified) qs.set("verified", "1");
+    const encoded = qs.toString();
+    return encoded ? `/search?${encoded}` : "/search";
   }
 
   async function handleProfileSave(e: React.FormEvent) {
@@ -1865,6 +1901,45 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
             {/* SAVED LISTINGS */}
             {tab === "saved" && (
               <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6">
+                {data?.savedSearches && data.savedSearches.length > 0 && (
+                  <div className="mb-6 pb-6 border-b border-[#e6e8ee]">
+                    <h2 className="font-display text-xl font-bold text-[#0f1d36] mb-1">
+                      Saved Searches &amp; Price Alerts
+                    </h2>
+                    <p className="text-sm text-[#6c7791] mb-4">
+                      You will get a notification when a matching listing drops in price.
+                    </p>
+                    <div className="space-y-2">
+                      {data.savedSearches.map((search) => (
+                        <div
+                          key={search.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e6e8ee] bg-[#f7f8fb] px-3.5 py-2.5"
+                        >
+                          <Link
+                            href={savedSearchHref(search.query)}
+                            className="text-sm font-bold text-[#0f1d36] hover:text-[#0f8a5f]"
+                          >
+                            {search.label}
+                          </Link>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-[#6c7791]">
+                              Saved {formatShortDate(search.createdAt)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={deletingSearchId === search.id}
+                              onClick={() => handleDeleteSavedSearch(search.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <h2 className="font-display text-xl font-bold text-[#0f1d36] mb-4">
                   Saved Listings
                 </h2>

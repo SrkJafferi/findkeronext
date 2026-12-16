@@ -99,6 +99,12 @@ export async function GET() {
       );
     }
 
+    const savedSearchRows = await dbQuery<RowDataPacket[]>(
+      `SELECT id, label, query_json, created_at FROM saved_searches
+       WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`,
+      [user.id]
+    );
+
     // Paid sellers (Pro Seller / Business Elite) get views, saves and lead analytics.
     let sellerAnalytics = null;
     if (user.role !== "buyer" && user.packageTier !== "basic") {
@@ -250,6 +256,21 @@ export async function GET() {
         status: String(r.status),
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
       })),
+      savedSearches: savedSearchRows.map((r) => {
+        let query: Record<string, unknown> = {};
+        try {
+          query = JSON.parse(String(r.query_json)) as Record<string, unknown>;
+        } catch {
+          query = {};
+        }
+        return {
+          id: String(r.id),
+          label: String(r.label),
+          query,
+          createdAt:
+            r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        };
+      }),
       sellerAnalytics,
     });
   } catch (error) {
