@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import mysql, { type Pool, type RowDataPacket, type ResultSetHeader } from "mysql2/promise";
 import { CATEGORIES, CITIES, cityToSlug } from "./constants";
 import { CATEGORY_ATTRIBUTES } from "./attributes";
+import { buildGlobalTaxonomyRows } from "./global-categories";
 
 declare global {
   var __fkPool: Pool | undefined;
@@ -1723,6 +1724,165 @@ const MIGRATIONS: Migration[] = [
            )`
         );
       }
+    },
+  },
+  {
+    id: "016_global_business_taxonomy",
+    run: async (conn) => {
+      // --- 1. Schema: categories.parent_id + listings.subcategory ---
+      const [parentCol] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'categories' AND column_name = 'parent_id' LIMIT 1`
+      );
+      if (parentCol.length === 0) {
+        await conn.query("ALTER TABLE categories ADD COLUMN parent_id VARCHAR(60) NULL AFTER id");
+      }
+      const [parentIdx] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = 'categories' AND index_name = 'idx_categories_parent' LIMIT 1`
+      );
+      if (parentIdx.length === 0) {
+        await conn.query("ALTER TABLE categories ADD KEY idx_categories_parent (parent_id, sort_order)");
+      }
+
+      const [subCol] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'listings' AND column_name = 'subcategory' LIMIT 1`
+      );
+      if (subCol.length === 0) {
+        await conn.query("ALTER TABLE listings ADD COLUMN subcategory VARCHAR(60) NULL AFTER category");
+      }
+      const [subIdx] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = 'listings' AND index_name = 'idx_listings_subcategory' LIMIT 1`
+      );
+      if (subIdx.length === 0) {
+        await conn.query("ALTER TABLE listings ADD KEY idx_listings_subcategory (subcategory)");
+      }
+
+      // --- 2. Replace taxonomy with the Global Business Categories master list ---
+      await conn.query("DELETE FROM category_attributes");
+      await conn.query("DELETE FROM categories");
+
+      const taxonomyRows = buildGlobalTaxonomyRows();
+      for (const row of taxonomyRows) {
+        await conn.query(
+          `INSERT INTO categories
+            (id, parent_id, name, short_name, description, gradient_from, gradient_to, sort_order, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+          [
+            row.id,
+            row.parentId,
+            row.name,
+            row.shortName,
+            row.description,
+            row.gradientFrom,
+            row.gradientTo,
+            row.sortOrder,
+          ]
+        );
+      }
+
+      // --- 3. Re-seed category attributes for the new major categories ---
+      for (const [categoryId, defs] of Object.entries(CATEGORY_ATTRIBUTES)) {
+        for (let i = 0; i < defs.length; i++) {
+          const def = defs[i];
+          await conn.query(
+            `INSERT IGNORE INTO category_attributes
+              (id, category_id, attr_key, label, placeholder, input_type, options_json, sort_order, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            [
+              crypto.randomUUID(),
+              categoryId,
+              def.key,
+              def.label,
+              def.placeholder,
+              def.options && def.options.length > 0 ? "select" : "text",
+              def.options && def.options.length > 0 ? JSON.stringify(def.options) : null,
+              (i + 1) * 10,
+            ]
+          );
+        }
+      }
+
+      // --- 4. Remap existing listings to the new category + subcategory pairs ---
+      const titleMappings: Array<{ pattern: string; category: string; subcategory: string }> = [
+        { pattern: "iPhone 15 Pro Max", category: "retail-wholesale", subcategory: "retail-wholesale-mobile-and-accessories" },
+        { pattern: "Samsung Galaxy S24 Ultra", category: "retail-wholesale", subcategory: "retail-wholesale-mobile-and-accessories" },
+        { pattern: "Apple Watch Ultra 2", category: "retail-wholesale", subcategory: "retail-wholesale-electronics-retail" },
+        { pattern: "MacBook Pro M3", category: "retail-wholesale", subcategory: "retail-wholesale-electronics-retail" },
+        { pattern: "RTX 4070", category: "retail-wholesale", subcategory: "retail-wholesale-electronics-retail" },
+        { pattern: "Haier 1.5 Ton", category: "retail-wholesale", subcategory: "retail-wholesale-home-appliances" },
+        { pattern: "Al-Madina Fresh Grocery", category: "retail-wholesale", subcategory: "retail-wholesale-grocery-stores" },
+        { pattern: "Suzuki Alto", category: "automotive", subcategory: "automotive-used-car-trading" },
+        { pattern: "Toyota Corolla Altis", category: "automotive", subcategory: "automotive-used-car-trading" },
+        { pattern: "2 Bed Luxury Apartment", category: "real-estate-property", subcategory: "real-estate-property-property-rental" },
+        { pattern: "5 Marla Modern", category: "real-estate-property", subcategory: "real-estate-property-residential-property-sale" },
+        { pattern: "O/A Level Maths", category: "education-training", subcategory: "education-training-tutoring-services" },
+        { pattern: "Lens & Light Wedding Photography", category: "entertainment-media", subcategory: "entertainment-media-photography" },
+        { pattern: "Royal Marquee", category: "entertainment-media", subcategory: "entertainment-media-event-management" },
+        { pattern: "Noor Bridal", category: "fashion-lifestyle", subcategory: "fashion-lifestyle-womens-fashion" },
+        { pattern: "Student Biryani", category: "food-beverage", subcategory: "food-beverage-restaurants" },
+        { pattern: "Dr. Ayesha Khan", category: "healthcare", subcategory: "healthcare-specialist-clinics" },
+        { pattern: "Full-Stack Next.js", category: "technology-it", subcategory: "technology-it-software-development" },
+        { pattern: "Bright Spark Solar", category: "energy-utilities", subcategory: "energy-utilities-solar-installation" },
+        { pattern: "Quick Fix Plumbing", category: "construction", subcategory: "construction-plumbing-services" },
+        { pattern: "AL MISTAR PRINTERS", category: "printing-publishing", subcategory: "printing-publishing-offset-printing" },
+        { pattern: "Brass & Steel Name Plates", category: "printing-publishing", subcategory: "printing-publishing-screen-printing" },
+        { pattern: "Crystal Shields", category: "advertising-marketing", subcategory: "advertising-marketing-corporate-gifts" },
+        { pattern: "Custom Key Chain", category: "advertising-marketing", subcategory: "advertising-marketing-promotional-products" },
+        { pattern: "Custom Medals", category: "advertising-marketing", subcategory: "advertising-marketing-corporate-gifts" },
+        { pattern: "Handicrafts, Wooden", category: "advertising-marketing", subcategory: "advertising-marketing-promotional-products" },
+      ];
+      for (const mapping of titleMappings) {
+        await conn.query(
+          "UPDATE listings SET category = ?, subcategory = ? WHERE title LIKE ?",
+          [mapping.category, mapping.subcategory, `%${mapping.pattern}%`]
+        );
+      }
+
+      // Fallback mapping for any other listings created under the old category ids.
+      const fallbackByOldCategory: Record<string, [string, string]> = {
+        mobiles: ["retail-wholesale", "retail-wholesale-mobile-and-accessories"],
+        electronics: ["retail-wholesale", "retail-wholesale-electronics-retail"],
+        shops: ["retail-wholesale", "retail-wholesale-general-trading"],
+        cars: ["automotive", "automotive-used-car-trading"],
+        property: ["real-estate-property", "real-estate-property-residential-property-sale"],
+        fashion: ["fashion-lifestyle", "fashion-lifestyle-clothing"],
+        services: ["construction", "construction-plumbing-services"],
+        food: ["food-beverage", "food-beverage-restaurants"],
+        jobs: ["professional-services", "professional-services-human-resources"],
+        health: ["healthcare", "healthcare-general-clinics"],
+        education: ["education-training", "education-training-tutoring-services"],
+        events: ["entertainment-media", "entertainment-media-event-management"],
+        "printing-services": ["printing-publishing", "printing-publishing-digital-printing"],
+      };
+      for (const [oldId, [category, subcategory]] of Object.entries(fallbackByOldCategory)) {
+        await conn.query(
+          "UPDATE listings SET category = ?, subcategory = ? WHERE category = ?",
+          [category, subcategory, oldId]
+        );
+      }
+
+      // Safety net: any listing not mapped to a valid major category goes to Retail & Wholesale.
+      await conn.query(
+        `UPDATE listings
+         SET category = 'retail-wholesale', subcategory = 'retail-wholesale-general-trading'
+         WHERE category NOT IN (SELECT id FROM categories WHERE parent_id IS NULL)`
+      );
+
+      // Safety net: any listing missing a valid subcategory gets the first subcategory of its major.
+      await conn.query(
+        `UPDATE listings l
+         LEFT JOIN categories sc ON sc.id = l.subcategory AND sc.parent_id = l.category
+         SET l.subcategory = (
+           SELECT c2.id FROM categories c2
+           WHERE c2.parent_id = l.category
+           ORDER BY c2.sort_order ASC, c2.name ASC
+           LIMIT 1
+         )
+         WHERE sc.id IS NULL`
+      );
     },
   },
 ];

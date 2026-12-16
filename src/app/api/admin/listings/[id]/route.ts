@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { dbExecute, dbQuery } from "@/lib/db";
-import { getActiveCategoryIds } from "@/lib/taxonomy";
+import {
+  getActiveCategoryIds,
+  getFirstActiveSubcategory,
+  isValidActiveSubcategory,
+} from "@/lib/taxonomy";
 import { createNotification } from "@/lib/notifications";
 import { notifyPriceDrop } from "@/lib/alerts";
 
@@ -25,10 +29,11 @@ export async function PATCH(
           status: string;
           price: number | null;
           category: string;
+          subcategory: string | null;
           city: string;
         }
       )[]
-    >("SELECT seller_id, title, status, price, category, city FROM listings WHERE id = ? LIMIT 1", [
+    >("SELECT seller_id, title, status, price, category, subcategory, city FROM listings WHERE id = ? LIMIT 1", [
       id,
     ]);
     const existing = existingRows[0];
@@ -40,14 +45,41 @@ export async function PATCH(
     const body = await req.json();
     const updates: string[] = [];
     const params: unknown[] = [];
+    let resolvedCategory = existing.category;
 
     if (typeof body.title === "string" && body.title.trim().length >= 3) {
       updates.push("title = ?");
       params.push(body.title.trim().slice(0, 140));
     }
-    if (typeof body.category === "string" && activeCategoryIds.has(body.category)) {
-      updates.push("category = ?");
-      params.push(body.category);
+    if (typeof body.category === "string" && body.category.trim()) {
+      if (!activeCategoryIds.has(body.category)) {
+        return NextResponse.json({ error: "Please select a valid category." }, { status: 400 });
+      }
+      if (body.category !== existing.category) {
+        updates.push("category = ?");
+        params.push(body.category);
+        resolvedCategory = body.category;
+      }
+    }
+    if (body.subcategory !== undefined) {
+      const rawSub = typeof body.subcategory === "string" ? body.subcategory.trim() : "";
+      if (rawSub) {
+        if (!(await isValidActiveSubcategory(resolvedCategory, rawSub))) {
+          return NextResponse.json(
+            { error: "Please select a valid subcategory for this category." },
+            { status: 400 }
+          );
+        }
+        updates.push("subcategory = ?");
+        params.push(rawSub);
+      } else {
+        updates.push("subcategory = ?");
+        params.push(null);
+      }
+    } else if (resolvedCategory !== existing.category) {
+      const firstSub = await getFirstActiveSubcategory(resolvedCategory);
+      updates.push("subcategory = ?");
+      params.push(firstSub);
     }
     if (typeof body.city === "string" && body.city.trim()) {
       updates.push("city = ?");
@@ -148,10 +180,7 @@ export async function PATCH(
 
     const nextTitle =
       typeof body.title === "string" && body.title.trim() ? body.title.trim() : existing.title;
-    const nextCategory =
-      typeof body.category === "string" && activeCategoryIds.has(body.category)
-        ? body.category
-        : existing.category;
+    const nextCategory = resolvedCategory;
     const nextCity =
       typeof body.city === "string" && body.city.trim() ? body.city.trim() : existing.city;
     const nextPrice =

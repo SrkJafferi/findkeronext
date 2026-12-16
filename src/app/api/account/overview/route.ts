@@ -13,9 +13,11 @@ export async function GET() {
     }
 
     const myListingsRows = await dbQuery<RowDataPacket[]>(
-      `SELECT l.*, u.name AS seller_name, u.business_name AS seller_business_name
+      `SELECT l.*, u.name AS seller_name, u.business_name AS seller_business_name,
+              sc.name AS subcategory_name
        FROM listings l
        JOIN users u ON u.id = l.seller_id
+       LEFT JOIN categories sc ON sc.id = l.subcategory
        WHERE l.seller_id = ?
        ORDER BY l.created_at DESC`,
       [user.id]
@@ -23,11 +25,13 @@ export async function GET() {
 
     const savedRows = await dbQuery<RowDataPacket[]>(
       `SELECT l.*, u.name AS seller_name, u.business_name AS seller_business_name,
+              sc.name AS subcategory_name,
               1 AS is_saved,
               CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS is_revealed
        FROM saved_listings sv
        JOIN listings l ON l.id = sv.listing_id
        JOIN users u ON u.id = l.seller_id
+       LEFT JOIN categories sc ON sc.id = l.subcategory
        LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
        WHERE sv.user_id = ? AND l.status = 'approved'
        ORDER BY sv.created_at DESC`,

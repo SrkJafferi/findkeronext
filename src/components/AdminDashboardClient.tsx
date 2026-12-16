@@ -14,6 +14,7 @@ import {
   ListChecks,
   LogOut,
   Megaphone,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Package,
@@ -221,6 +222,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setMobileSidebarOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileSidebarOpen]);
   const [view, setView] = useState<
     | "overview"
     | "leads"
@@ -272,7 +283,8 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
 
   // Listing fields
   const [elTitle, setElTitle] = useState("");
-  const [elCat, setElCat] = useState("mobiles");
+  const [elCat, setElCat] = useState(CATEGORIES[0]?.id || "retail-wholesale");
+  const [elSubcat, setElSubcat] = useState("");
   const [elCity, setElCity] = useState("Karachi");
   const [elArea, setElArea] = useState("");
   const [elPhone, setElPhone] = useState("");
@@ -575,6 +587,10 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     if (listing) {
       setElTitle(listing.title);
       setElCat(listing.category);
+      const subOptions = (data?.categories ?? []).filter(
+        (c) => c.parentId === listing.category && (c.isActive || c.id === listing.subcategory)
+      );
+      setElSubcat(listing.subcategory || subOptions[0]?.id || "");
       setElCity(listing.city);
       setElArea(listing.area || "");
       setElPhone(listing.phone || "");
@@ -615,6 +631,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
           body: JSON.stringify({
             title: elTitle,
             category: elCat,
+            subcategory: elSubcat,
             city: elCity,
             area: elArea,
             phone: elPhone,
@@ -1119,9 +1136,25 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         sidebarCollapsed ? "lg:grid-cols-[76px_1fr]" : "lg:grid-cols-[260px_1fr]"
       }`}
     >
+      {/* MOBILE SIDEBAR BACKDROP */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-[#0b1a33]/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* SIDEBAR */}
       <aside
-        className={`relative bg-[#0b1a33] text-white flex flex-col gap-2 lg:sticky lg:top-0 lg:h-screen transition-all duration-200 ${
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest(".admin-nav-item")) {
+            setMobileSidebarOpen(false);
+          }
+        }}
+        className={`relative bg-[#0b1a33] text-white flex flex-col gap-2 lg:sticky lg:top-0 lg:h-screen transition-all duration-200 max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-50 max-lg:w-[280px] max-lg:max-w-[85vw] max-lg:overflow-y-auto max-lg:transition-transform ${
+          mobileSidebarOpen ? "max-lg:translate-x-0 max-lg:shadow-2xl" : "max-lg:-translate-x-full"
+        } ${
           sidebarCollapsed
             ? "p-3 lg:[&_.admin-label]:hidden lg:[&_.admin-badge]:hidden lg:[&_.admin-user]:hidden lg:[&_.admin-nav-item]:justify-center lg:[&_.admin-nav-item]:px-2"
             : "p-5"
@@ -1136,6 +1169,14 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
               <ShieldCheck className="w-5 h-5" />
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-label="Close admin menu"
+            className="ml-auto lg:hidden p-2 rounded-xl text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
         <button
           type="button"
@@ -1297,7 +1338,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
           <Tags className="w-4 h-4 shrink-0" />
           <span className="admin-label whitespace-nowrap">Categories &amp; Cities</span>
           <span className="admin-badge ml-auto shrink-0 whitespace-nowrap text-[10px] font-bold text-white/45">
-            {data?.categories.length ?? 0}/{(data?.cities.length ?? 0)}
+            {data?.categories.filter((c) => !c.parentId).length ?? 0}/{(data?.cities.length ?? 0)}
           </span>
         </button>
 
@@ -1330,9 +1371,15 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       <div className="min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 bg-white/92 backdrop-blur-md border-b border-[#e6e8ee] px-4 sm:px-8 h-16 flex items-center gap-2.5 sm:gap-3">
           <div className="min-w-0 flex-1 flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-[#0b1a33] text-[#3fd69a] grid place-items-center lg:hidden shrink-0">
-              <ShieldCheck className="w-4 h-4" />
-            </span>
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open admin menu"
+              aria-expanded={mobileSidebarOpen}
+              className="lg:hidden p-2 -ml-1 rounded-xl border border-[#e6e8ee] bg-white hover:border-[#0f8a5f] text-[#0f1d36] shrink-0 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             <div className="min-w-0">
               <span className="block text-[10px] font-extrabold uppercase tracking-widest text-[#0f8a5f] leading-none">
                 Admin Portal
@@ -1997,7 +2044,12 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                               {l.sellerEmail || "-"}
                             </td>
                             <td className="py-3.5 px-4 text-xs font-semibold">
-                              {getCategory(l.category).shortName}
+                              <span className="block">{getCategory(l.category).shortName}</span>
+                              {l.subcategoryName && (
+                                <span className="block text-[11px] font-medium text-[#6c7791]">
+                                  {l.subcategoryName}
+                                </span>
+                              )}
                             </td>
                             <td className="py-3.5 px-4 font-bold text-xs">{formatRs(l.price)}</td>
                             <td className="py-3.5 px-4">
@@ -2952,12 +3004,19 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                     <label className="block text-xs font-bold text-[#3b4863] mb-1">Category</label>
                     <select
                       value={elCat}
-                      onChange={(e) => setElCat(e.target.value)}
+                      onChange={(e) => {
+                        const nextCat = e.target.value;
+                        setElCat(nextCat);
+                        const nextSubs = (data?.categories ?? []).filter(
+                          (c) => c.parentId === nextCat && c.isActive
+                        );
+                        setElSubcat(nextSubs[0]?.id || "");
+                      }}
                       className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
                     >
-                      {((data?.categories?.length ?? 0) > 0
+                      {((data?.categories?.filter((c) => !c.parentId).length ?? 0) > 0
                         ? data!.categories
-                            .filter((c) => c.isActive || c.id === elCat)
+                            .filter((c) => !c.parentId && (c.isActive || c.id === elCat))
                             .map((c) => ({ id: c.id, name: c.name }))
                         : CATEGORIES.map((c) => ({ id: c.id, name: c.name }))
                       ).map((c) => (
@@ -2965,6 +3024,26 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                           {c.name}
                         </option>
                       ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">Subcategory</label>
+                    <select
+                      value={elSubcat}
+                      onChange={(e) => setElSubcat(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Select subcategory</option>
+                      {(data?.categories ?? [])
+                        .filter(
+                          (c) =>
+                            c.parentId === elCat && (c.isActive || c.id === elSubcat)
+                        )
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div>

@@ -486,6 +486,14 @@ export function ListingDetailClient({
             >
               {cat.shortName}
             </Link>
+            {listing.subcategoryName && (
+              <>
+                <span className="text-[#c5cad6]">/</span>
+                <span className="text-xs font-semibold text-[#6c7791]">
+                  {listing.subcategoryName}
+                </span>
+              </>
+            )}
             <span className="text-[#c5cad6]">/</span>
             <Link
               href={`/${cityToSlug(listing.city)}/${listing.category}`}
@@ -741,6 +749,7 @@ export function ListingDetailClient({
               <div className="flex flex-wrap items-center gap-2.5 mb-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#0f8a5f]">
                   {cat.name}
+                  {listing.subcategoryName ? ` · ${listing.subcategoryName}` : ""}
                 </span>
                 <span className="text-[#c5cad6]">•</span>
                 <span className="text-xs font-semibold text-[#6c7791] capitalize">

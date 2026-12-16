@@ -4,7 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
 import { PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
-import { getActiveCategoryIds } from "@/lib/taxonomy";
+import { getActiveCategoryIds, isValidActiveSubcategory } from "@/lib/taxonomy";
 import { queryListingById } from "@/lib/listings";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 import { removeListingImageByUrl } from "@/lib/uploads";
@@ -61,6 +61,7 @@ export async function PATCH(
     const body = await req.json();
     const title = String(body.title ?? "").trim().slice(0, 140);
     const category = String(body.category ?? "").trim();
+    const subcategory = String(body.subcategory ?? "").trim();
     const city = String(body.city ?? "").trim();
     const area = String(body.area ?? "").trim().slice(0, 120) || null;
     const phone = String(body.phone ?? "").trim().slice(0, 30);
@@ -99,19 +100,31 @@ export async function PATCH(
     const attributes = sanitizeAttributes(category, body.attributes);
 
     const activeCategoryIds = await getActiveCategoryIds();
-    if (title.length < 3 || !activeCategoryIds.has(category) || !city || phone.replace(/\D/g, "").length < 10) {
-      return NextResponse.json({ error: "Please check all required listing fields." }, { status: 400 });
+    const validSubcategory =
+      activeCategoryIds.has(category) &&
+      Boolean(subcategory) &&
+      (await isValidActiveSubcategory(category, subcategory));
+    if (title.length < 3 || !validSubcategory || !city || phone.replace(/\D/g, "").length < 10) {
+      return NextResponse.json(
+        {
+          error: activeCategoryIds.has(category) && !validSubcategory
+            ? "Please select a valid subcategory."
+            : "Please check all required listing fields.",
+        },
+        { status: 400 }
+      );
     }
 
     const nextStatus = user.role === "admin" ? existing.status : "pending";
     await dbExecute(
       `UPDATE listings
-       SET title = ?, category = ?, city = ?, area = ?, phone = ?, price = ?, unit = ?,
+       SET title = ?, category = ?, subcategory = ?, city = ?, area = ?, phone = ?, price = ?, unit = ?,
            item_condition = ?, description = ?, images_json = ?, video_url = ?, attributes_json = ?, status = ?
        WHERE id = ?`,
       [
         title,
         category,
+        subcategory,
         city,
         area,
         phone,

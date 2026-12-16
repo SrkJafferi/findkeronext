@@ -13,6 +13,8 @@ export interface PublicListing {
   sellerBusinessName: string | null;
   title: string;
   category: string;
+  subcategory: string | null;
+  subcategoryName: string | null;
   city: string;
   area: string | null;
   price: number | null;
@@ -49,6 +51,8 @@ interface ListingRow extends RowDataPacket {
   seller_business_name: string | null;
   title: string;
   category: string;
+  subcategory?: string | null;
+  subcategory_name?: string | null;
   city: string;
   area: string | null;
   price: number | null;
@@ -111,6 +115,8 @@ export function serializeListing(
     sellerBusinessName: row.seller_business_name,
     title: row.title,
     category: row.category,
+    subcategory: row.subcategory ?? null,
+    subcategoryName: row.subcategory_name ?? null,
     city: row.city,
     area: row.area,
     price: row.price == null ? null : Number(row.price),
@@ -144,6 +150,7 @@ export function serializeListing(
 export interface ListingFilters {
   q?: string;
   category?: string;
+  subcategory?: string;
   city?: string;
   sellerId?: string;
   tier?: string;
@@ -167,6 +174,10 @@ function buildListingWhere(
   if (filters.category) {
     where.push("l.category = ?");
     params.push(filters.category);
+  }
+  if (filters.subcategory) {
+    where.push("l.subcategory = ?");
+    params.push(filters.subcategory);
   }
   if (filters.city) {
     where.push("l.city = ?");
@@ -199,10 +210,10 @@ function buildListingWhere(
     const tokens = filters.q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
     for (const token of tokens) {
       where.push(
-        "(l.title LIKE ? OR l.description LIKE ? OR l.area LIKE ? OR l.city LIKE ? OR l.category LIKE ? OR u.business_name LIKE ? OR u.name LIKE ? OR l.attributes_json LIKE ?)"
+        "(l.title LIKE ? OR l.description LIKE ? OR l.area LIKE ? OR l.city LIKE ? OR l.category LIKE ? OR l.subcategory LIKE ? OR sc.name LIKE ? OR u.business_name LIKE ? OR u.name LIKE ? OR l.attributes_json LIKE ?)"
       );
       const pattern = `%${token}%`;
-      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
   }
   if (filters.attributeFilters && filters.category) {
@@ -269,10 +280,12 @@ export async function queryApprovedListings(
     `SELECT l.*,
             u.name AS seller_name,
             u.business_name AS seller_business_name,
+            sc.name AS subcategory_name,
             CASE WHEN sv.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_saved,
             CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS is_revealed
      FROM listings l
      JOIN users u ON u.id = l.seller_id
+     LEFT JOIN categories sc ON sc.id = l.subcategory
      LEFT JOIN saved_listings sv ON sv.listing_id = l.id AND sv.user_id = ?
      LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
      WHERE ${built.where}
@@ -310,6 +323,7 @@ export async function queryApprovedListingsPage(
   const viewerId = user?.id ?? "__guest__";
   const fromWhere = `FROM listings l
      JOIN users u ON u.id = l.seller_id
+     LEFT JOIN categories sc ON sc.id = l.subcategory
      LEFT JOIN saved_listings sv ON sv.listing_id = l.id AND sv.user_id = ?
      LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
      WHERE ${built.where}`;
@@ -328,6 +342,7 @@ export async function queryApprovedListingsPage(
     `SELECT l.*,
             u.name AS seller_name,
             u.business_name AS seller_business_name,
+            sc.name AS subcategory_name,
             CASE WHEN sv.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_saved,
             CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS is_revealed
      ${fromWhere}
@@ -355,10 +370,12 @@ export async function queryListingById(
     `SELECT l.*,
             u.name AS seller_name,
             u.business_name AS seller_business_name,
+            sc.name AS subcategory_name,
             CASE WHEN sv.user_id IS NOT NULL THEN 1 ELSE 0 END AS is_saved,
             CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS is_revealed
      FROM listings l
      JOIN users u ON u.id = l.seller_id
+     LEFT JOIN categories sc ON sc.id = l.subcategory
      LEFT JOIN saved_listings sv ON sv.listing_id = l.id AND sv.user_id = ?
      LEFT JOIN contact_leads cl ON cl.listing_id = l.id AND cl.buyer_id = ?
      WHERE l.id = ?

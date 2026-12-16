@@ -1,39 +1,23 @@
-export type CategoryId =
-  | "shops"
-  | "food"
-  | "services"
-  | "property"
-  | "cars"
-  | "mobiles"
-  | "jobs"
-  | "health"
-  | "education"
-  | "electronics"
-  | "fashion"
-  | "events";
+import { GLOBAL_CATEGORIES } from "@/lib/global-categories";
+
+export type CategoryId = string;
 
 export interface CategoryInfo {
-  id: CategoryId;
+  id: string;
   name: string;
   shortName: string;
   gradient: [string, string];
   description: string;
 }
 
-export const CATEGORIES: CategoryInfo[] = [
-  { id: "mobiles", name: "Mobiles & Tablets", shortName: "Mobiles", gradient: ["#06b6d4", "#0e7490"], description: "PTA-approved phones, tablets & accessories" },
-  { id: "cars", name: "Cars & Vehicles", shortName: "Cars", gradient: ["#6366f1", "#4338ca"], description: "Verified cars, bikes & commercial vehicles" },
-  { id: "property", name: "Property", shortName: "Property", gradient: ["#10b981", "#047857"], description: "Homes, plots, apartments & commercial spaces" },
-  { id: "electronics", name: "Electronics", shortName: "Electronics", gradient: ["#64748b", "#334155"], description: "Laptops, ACs, solar systems & appliances" },
-  { id: "fashion", name: "Fashion & Apparel", shortName: "Fashion", gradient: ["#d946ef", "#a21caf"], description: "Bridal wear, tailoring, watches & footwear" },
-  { id: "shops", name: "Shops & Wholesale", shortName: "Shops", gradient: ["#f59e0b", "#d97706"], description: "Local stores, groceries & wholesale suppliers" },
-  { id: "services", name: "Home Services", shortName: "Services", gradient: ["#3b82f6", "#1d4ed8"], description: "Electricians, plumbers, AC repair & movers" },
-  { id: "food", name: "Food & Catering", shortName: "Food", gradient: ["#f97316", "#dc2626"], description: "Restaurants, homemade food & catering" },
-  { id: "jobs", name: "Jobs", shortName: "Jobs", gradient: ["#a16207", "#713f12"], description: "Full-time, remote & skilled opportunities" },
-  { id: "health", name: "Doctors & Clinics", shortName: "Doctors", gradient: ["#ec4899", "#be185d"], description: "Specialists, clinics, labs & pharmacies" },
-  { id: "education", name: "Education & Tutors", shortName: "Education", gradient: ["#eab308", "#a16207"], description: "Home tutors, academies & skill courses" },
-  { id: "events", name: "Events & Weddings", shortName: "Events", gradient: ["#84cc16", "#4d7c0f"], description: "Marquees, photography & event planners" },
-];
+/** 20 major business categories (subcategories live in the categories table). */
+export const CATEGORIES: CategoryInfo[] = GLOBAL_CATEGORIES.map((cat) => ({
+  id: cat.id,
+  name: cat.name,
+  shortName: cat.shortName,
+  gradient: [cat.gradient[0], cat.gradient[1]] as [string, string],
+  description: cat.description,
+}));
 
 export const CITIES: { name: string; gradient: [string, string]; image: string }[] = [
   { name: "Karachi", gradient: ["#0f8a5f", "#0b1a33"], image: "/demo-cities/karachi.jpg" },

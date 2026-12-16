@@ -4,6 +4,7 @@ import type { CategoryAttributeDef } from "@/lib/attributes";
 
 export interface TaxonomyCategory {
   id: string;
+  parentId: string | null;
   name: string;
   shortName: string;
   description: string | null;
@@ -99,9 +100,11 @@ export async function getAllTaxonomy(): Promise<{
   const [categoryRows, cityRows, attributeRows] = await Promise.all([
     dbQuery<RowDataPacket[]>(
       `SELECT c.*,
-              (SELECT COUNT(*) FROM listings l WHERE l.category = c.id) AS listings_count
+              (SELECT COUNT(*) FROM listings l
+                WHERE (c.parent_id IS NULL AND l.category = c.id)
+                   OR (c.parent_id IS NOT NULL AND l.subcategory = c.id)) AS listings_count
        FROM categories c
-       ORDER BY c.sort_order ASC, c.name ASC`
+       ORDER BY (c.parent_id IS NULL) DESC, c.sort_order ASC, c.name ASC`
     ),
     dbQuery<RowDataPacket[]>(
       `SELECT c.*,
@@ -118,6 +121,7 @@ export async function getAllTaxonomy(): Promise<{
   return {
     categories: categoryRows.map((row) => ({
       id: String(row.id),
+      parentId: row.parent_id ? String(row.parent_id) : null,
       name: String(row.name),
       shortName: String(row.short_name),
       description: row.description ? String(row.description) : null,
@@ -157,11 +161,34 @@ export async function getAllTaxonomy(): Promise<{
   };
 }
 
+/** Active major (top-level) category ids. */
 export async function getActiveCategoryIds(): Promise<Set<string>> {
   const rows = await dbQuery<RowDataPacket[]>(
-    "SELECT id FROM categories WHERE is_active = 1"
+    "SELECT id FROM categories WHERE is_active = 1 AND parent_id IS NULL"
   );
   return new Set(rows.map((row) => String(row.id)));
+}
+
+export async function isValidActiveSubcategory(
+  categoryId: string,
+  subcategoryId: string
+): Promise<boolean> {
+  if (!categoryId || !subcategoryId) return false;
+  const rows = await dbQuery<RowDataPacket[]>(
+    "SELECT 1 FROM categories WHERE id = ? AND parent_id = ? AND is_active = 1 LIMIT 1",
+    [subcategoryId, categoryId]
+  );
+  return rows.length > 0;
+}
+
+export async function getFirstActiveSubcategory(categoryId: string): Promise<string | null> {
+  const rows = await dbQuery<RowDataPacket[]>(
+    `SELECT id FROM categories
+     WHERE parent_id = ? AND is_active = 1
+     ORDER BY sort_order ASC, name ASC LIMIT 1`,
+    [categoryId]
+  );
+  return rows[0]?.id ? String(rows[0].id) : null;
 }
 
 export async function getActiveAttributeDefs(

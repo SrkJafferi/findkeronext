@@ -5,7 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
 import { PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
-import { getActiveCategoryIds } from "@/lib/taxonomy";
+import { getActiveCategoryIds, isValidActiveSubcategory } from "@/lib/taxonomy";
 import {
   queryApprovedListings,
   queryApprovedListingsPage,
@@ -93,6 +93,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const title = String(body.title ?? "").trim().slice(0, 140);
     const category = String(body.category ?? "").trim();
+    const subcategory = String(body.subcategory ?? "").trim();
     const city = String(body.city ?? "").trim();
     const area = String(body.area ?? "").trim().slice(0, 120) || null;
     const phone = String(body.phone ?? user.phone).trim().slice(0, 30);
@@ -137,6 +138,9 @@ export async function POST(req: Request) {
     if (!activeCategoryIds.has(category)) {
       return NextResponse.json({ error: "Please select a valid category." }, { status: 400 });
     }
+    if (!subcategory || !(await isValidActiveSubcategory(category, subcategory))) {
+      return NextResponse.json({ error: "Please select a valid subcategory." }, { status: 400 });
+    }
     if (!city) {
       return NextResponse.json({ error: "Please select a city." }, { status: 400 });
     }
@@ -168,13 +172,14 @@ export async function POST(req: Request) {
 
     await dbExecute(
       `INSERT INTO listings
-        (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description, images_json, video_url, attributes_json, package_tier, status, verified)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, seller_id, title, category, subcategory, city, area, price, unit, item_condition, phone, description, images_json, video_url, attributes_json, package_tier, status, verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         listingId,
         user.id,
         title,
         category,
+        subcategory,
         city,
         area,
         price,

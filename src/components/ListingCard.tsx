@@ -117,8 +117,16 @@ export function ListingCard({ listing, isSaved, onToggleSave }: ListingCardProps
 
       <Link href={`/listings/${listing.id}`} className="p-4 flex flex-col gap-1.5 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#0f8a5f]">
+          <span
+            className="text-[11px] font-bold uppercase tracking-wider text-[#0f8a5f] truncate min-w-0"
+            title={
+              listing.subcategoryName
+                ? `${cat.name} · ${listing.subcategoryName}`
+                : cat.name
+            }
+          >
             {cat.shortName}
+            {listing.subcategoryName ? ` · ${listing.subcategoryName}` : ""}
           </span>
           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#f7f8fb] text-[#6c7791] capitalize">
             {listing.itemCondition}

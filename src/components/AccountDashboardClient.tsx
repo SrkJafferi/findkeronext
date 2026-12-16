@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -35,6 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
+import { ModernSelect } from "@/components/ModernSelect";
 import type { SessionUser } from "@/lib/auth";
 import { getCategoryAttributes } from "@/lib/attributes";
 import {
@@ -197,9 +198,9 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
 
   const [user, setUser] = useState<SessionUser>(initialUser);
   const [data, setData] = useState<OverviewResponse | null>(null);
-  const [categoryOptions, setCategoryOptions] = useState<{ id: string; name: string }[]>(
-    CATEGORIES.map((c) => ({ id: c.id, name: c.name }))
-  );
+  const [categoryOptions, setCategoryOptions] = useState<
+    { id: string; name: string; parentId: string | null }[]
+  >(CATEGORIES.map((c) => ({ id: c.id, name: c.name, parentId: null })));
   const [cityOptions, setCityOptions] = useState<{ name: string }[]>(
     CITIES.map((c) => ({ name: c.name }))
   );
@@ -251,7 +252,8 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [editorOpen, setEditorOpen] = useState(openNewParam && initialUser.role !== "buyer");
   const [editing, setEditing] = useState<PublicListing | null>(null);
   const [fTitle, setFTitle] = useState("");
-  const [fCategory, setFCategory] = useState("mobiles");
+  const [fCategory, setFCategory] = useState(CATEGORIES[0]?.id || "retail-wholesale");
+  const [fSubcategory, setFSubcategory] = useState("");
   const [fCity, setFCity] = useState(initialUser.city || "Karachi");
   const [fArea, setFArea] = useState("");
   const [fPhone, setFPhone] = useState(initialUser.phone || "");
@@ -357,9 +359,10 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
         if (!active || !json) return;
         if (Array.isArray(json.categories) && json.categories.length > 0) {
           setCategoryOptions(
-            json.categories.map((c: { id: string; name: string }) => ({
+            json.categories.map((c: { id: string; name: string; parentId?: string | null }) => ({
               id: String(c.id),
               name: String(c.name),
+              parentId: c.parentId ? String(c.parentId) : null,
             }))
           );
         }
@@ -392,10 +395,20 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     };
   }, [fetchOverview]);
 
+  const majorCategoryOptions = useMemo(
+    () => categoryOptions.filter((c) => !c.parentId),
+    [categoryOptions]
+  );
+  const subcategoryOptions = useMemo(
+    () => categoryOptions.filter((c) => c.parentId === fCategory),
+    [categoryOptions, fCategory]
+  );
+
   function openEditor(item: PublicListing | null) {
     setEditing(item);
     setFTitle(item?.title || "");
-    setFCategory(item?.category || "mobiles");
+    setFCategory(item?.category || CATEGORIES[0]?.id || "retail-wholesale");
+    setFSubcategory(item?.subcategory || "");
     setFCity(item?.city || user.city || "Karachi");
     setFArea(item?.area || "");
     setFPhone(item?.phone || user.phone || "");
@@ -468,12 +481,17 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
 
   async function handleSaveListing(e: React.FormEvent) {
     e.preventDefault();
+    if (!fSubcategory) {
+      setFormError("Please select a subcategory.");
+      return;
+    }
     setSavingListing(true);
     setFormError(null);
     try {
       const payload = {
         title: fTitle,
         category: fCategory,
+        subcategory: fSubcategory,
         city: fCity,
         area: fArea,
         phone: fPhone,
@@ -1147,7 +1165,9 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                               {item.title}
                             </h3>
                             <p className="text-xs text-[#6c7791]">
-                              {cat.shortName} · {item.area ? `${item.area}, ` : ""}
+                              {cat.shortName}
+                              {item.subcategoryName ? ` · ${item.subcategoryName}` : ""} ·{" "}
+                              {item.area ? `${item.area}, ` : ""}
                               {item.city}
                             </p>
                             <p className="font-extrabold text-sm text-[#0f8a5f]">
@@ -1999,6 +2019,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                       >
                         <span className="text-[11px] font-bold uppercase text-[#0f8a5f]">
                           {getCategory(item.category).shortName}
+                          {item.subcategoryName ? ` · ${item.subcategoryName}` : ""}
                         </span>
                         <h3 className="font-bold text-[#0f1d36] mt-1">{item.title}</h3>
                         <p className="text-xs text-[#6c7791] mt-1">{item.city}</p>
@@ -2569,14 +2590,14 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                 />
               </div>
 
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#3b4863] mb-1">Category *</label>
-                  <select
+                  <ModernSelect
                     value={fCategory}
-                    onChange={(e) => {
-                      const nextCategory = e.target.value;
+                    onChange={(nextCategory) => {
                       setFCategory(nextCategory);
+                      setFSubcategory("");
                       setFAttributes((prev) => {
                         const allowed = new Set(
                           getCategoryAttributes(nextCategory).map((def) => def.key)
@@ -2588,42 +2609,52 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                         return kept;
                       });
                     }}
-                    className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
-                  >
-                    {categoryOptions.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Category"
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white text-[#0f1d36] font-medium hover:border-[#c5cad6] focus-within:border-[#0f8a5f] transition"
+                    options={majorCategoryOptions.map((c) => ({ value: c.id, label: c.name }))}
+                  />
                 </div>
 
                 <div>
+                  <label className="block text-xs font-bold text-[#3b4863] mb-1">Subcategory *</label>
+                  <ModernSelect
+                    value={fSubcategory}
+                    onChange={setFSubcategory}
+                    ariaLabel="Subcategory"
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white text-[#0f1d36] font-medium hover:border-[#c5cad6] focus-within:border-[#0f8a5f] transition"
+                    options={[
+                      { value: "", label: "Select subcategory" },
+                      ...subcategoryOptions.map((c) => ({ value: c.id, label: c.name })),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
                   <label className="block text-xs font-bold text-[#3b4863] mb-1">City *</label>
-                  <select
+                  <ModernSelect
                     value={fCity}
-                    onChange={(e) => setFCity(e.target.value)}
-                    className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
-                  >
-                    {cityOptions.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setFCity}
+                    ariaLabel="City"
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white text-[#0f1d36] font-medium hover:border-[#c5cad6] focus-within:border-[#0f8a5f] transition"
+                    options={cityOptions.map((c) => ({ value: c.name, label: c.name }))}
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-[#3b4863] mb-1">Type</label>
-                  <select
+                  <ModernSelect
                     value={fCondition}
-                    onChange={(e) => setFCondition(e.target.value as typeof fCondition)}
-                    className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
-                  >
-                    <option value="new">New Product</option>
-                    <option value="used">Used / Pre-owned</option>
-                    <option value="service">Service / Job / Rental</option>
-                  </select>
+                    onChange={(value) => setFCondition(value as typeof fCondition)}
+                    ariaLabel="Listing type"
+                    className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white text-[#0f1d36] font-medium hover:border-[#c5cad6] focus-within:border-[#0f8a5f] transition"
+                    options={[
+                      { value: "new", label: "New Product" },
+                      { value: "used", label: "Used / Pre-owned" },
+                      { value: "service", label: "Service / Job / Rental" },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -2708,20 +2739,18 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                           {def.label}
                         </label>
                         {def.options ? (
-                          <select
+                          <ModernSelect
                             value={fAttributes[def.key] ?? ""}
-                            onChange={(e) =>
-                              setFAttributes((prev) => ({ ...prev, [def.key]: e.target.value }))
+                            onChange={(value) =>
+                              setFAttributes((prev) => ({ ...prev, [def.key]: value }))
                             }
-                            className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm bg-white outline-none focus:border-[#0f8a5f]"
-                          >
-                            <option value="">{def.placeholder}</option>
-                            {def.options.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
+                            ariaLabel={def.label}
+                            className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm bg-white text-[#0f1d36] hover:border-[#c5cad6] focus-within:border-[#0f8a5f] transition"
+                            options={[
+                              { value: "", label: def.placeholder },
+                              ...def.options.map((opt) => ({ value: opt, label: opt })),
+                            ]}
+                          />
                         ) : (
                           <input
                             value={fAttributes[def.key] ?? ""}

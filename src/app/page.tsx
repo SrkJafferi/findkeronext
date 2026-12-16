@@ -50,7 +50,7 @@ export default async function HomePage() {
   ]);
 
   const homeCategories = taxonomy.categories
-    .filter((cat) => cat.isActive)
+    .filter((cat) => cat.isActive && !cat.parentId)
     .map((cat) => ({
       id: cat.id,
       name: cat.name,

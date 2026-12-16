@@ -146,13 +146,13 @@ export default async function SearchPage({
               {CITIES.map((c) => (
                 <div key={c.name} className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
                   <Link
-                    href={`/${cityToSlug(c.name)}/mobiles`}
+                    href={`/${cityToSlug(c.name)}/retail-wholesale`}
                     className="text-sm font-bold text-[#0f1d36] hover:text-[#0f8a5f]"
                   >
                     {c.name}
                   </Link>
                   <span className="text-[#c5cad6]">·</span>
-                  {["mobiles", "cars", "property", "electronics"].map((catId, idx) => (
+                  {["retail-wholesale", "automotive", "real-estate-property", "technology-it"].map((catId, idx) => (
                     <span key={catId} className="inline-flex items-center gap-1.5">
                       {idx > 0 && <span className="text-[#c5cad6]">·</span>}
                       <Link

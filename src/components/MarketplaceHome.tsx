@@ -710,11 +710,11 @@ export function MarketplaceHome({
             </h2>
           </div>
           <p className="text-sm text-[#6c7791] max-w-sm">
-            Twelve marketplace categories covering electronics, motors, property, jobs, and daily services.
+            Twenty business sectors with 400 subcategories covering retail, property, tech, food, services, manufacturing and more.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
           {categoryList.map((cat) => {
             const count = categoryCounts[cat.id] || 0;
             const active = selectedCategory === cat.id;

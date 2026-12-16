@@ -11,6 +11,7 @@ export async function GET() {
       ok: true,
       categories: activeCategories.map((c) => ({
         id: c.id,
+        parentId: c.parentId,
         name: c.name,
         shortName: c.shortName,
         description: c.description,

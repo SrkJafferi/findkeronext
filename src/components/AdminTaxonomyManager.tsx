@@ -1,10 +1,22 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Edit3, MapPin, Plus, SlidersHorizontal, Tags, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Edit3,
+  MapPin,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Tags,
+  Trash2,
+  X,
+} from "lucide-react";
 
 export interface AdminCategory {
   id: string;
+  parentId: string | null;
   name: string;
   shortName: string;
   description: string | null;
@@ -60,6 +72,7 @@ const inputCls =
 const emptyCategoryForm = {
   editing: false,
   id: "",
+  parentId: "",
   name: "",
   shortName: "",
   description: "",
@@ -108,12 +121,89 @@ export function AdminTaxonomyManager({
   const [attrForm, setAttrForm] = useState<typeof emptyAttributeForm | null>(null);
   const [attrCategoryFilter, setAttrCategoryFilter] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [expandedCats, setExpandedCats] = useState<Set<string>>(new Set());
+  const [catSearch, setCatSearch] = useState("");
 
   const categoryName = useMemo(() => {
     const map = new Map<string, string>();
-    for (const c of categories) map.set(c.id, c.shortName || c.name);
+    for (const c of categories) map.set(c.id, c.name || c.shortName);
     return map;
   }, [categories]);
+
+  const majorCategories = useMemo(
+    () => categories.filter((c) => !c.parentId),
+    [categories]
+  );
+
+  const subcategoriesByParent = useMemo(() => {
+    const map = new Map<string, AdminCategory[]>();
+    for (const c of categories) {
+      if (!c.parentId) continue;
+      const list = map.get(c.parentId) ?? [];
+      list.push(c);
+      map.set(c.parentId, list);
+    }
+    return map;
+  }, [categories]);
+
+  const subcategoryCount = categories.length - majorCategories.length;
+  const catSearchTerm = catSearch.trim().toLowerCase();
+
+  const filteredMajorCategories = useMemo(() => {
+    if (!catSearchTerm) return majorCategories;
+    return majorCategories.filter((major) => {
+      if (
+        major.name.toLowerCase().includes(catSearchTerm) ||
+        major.id.toLowerCase().includes(catSearchTerm)
+      ) {
+        return true;
+      }
+      const subs = subcategoriesByParent.get(major.id) ?? [];
+      return subs.some(
+        (sub) =>
+          sub.name.toLowerCase().includes(catSearchTerm) ||
+          sub.id.toLowerCase().includes(catSearchTerm)
+      );
+    });
+  }, [majorCategories, subcategoriesByParent, catSearchTerm]);
+
+  function toggleExpanded(catId: string) {
+    setExpandedCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(catId)) next.delete(catId);
+      else next.add(catId);
+      return next;
+    });
+  }
+
+  function startEditCategory(cat: AdminCategory) {
+    setFormError(null);
+    setCatForm({
+      editing: true,
+      id: cat.id,
+      parentId: cat.parentId || "",
+      name: cat.name,
+      shortName: cat.shortName,
+      description: cat.description || "",
+      gradientFrom: cat.gradientFrom,
+      gradientTo: cat.gradientTo,
+      sortOrder: cat.sortOrder,
+      isActive: cat.isActive,
+    });
+  }
+
+  function openSubcategoryForm(parent: AdminCategory) {
+    setFormError(null);
+    const subs = subcategoriesByParent.get(parent.id) ?? [];
+    setCatForm({
+      ...emptyCategoryForm,
+      parentId: parent.id,
+      gradientFrom: parent.gradientFrom,
+      gradientTo: parent.gradientTo,
+      sortOrder: subs.length + 1,
+    });
+    setExpandedCats((prev) => new Set(prev).add(parent.id));
+  }
 
   const filteredAttributes = useMemo(() => {
     return attrCategoryFilter
@@ -153,9 +243,9 @@ export function AdminTaxonomyManager({
     if (!catForm) return;
     const isEdit = catForm.editing;
     const payload = {
-      ...(isEdit ? {} : { id: catForm.id || undefined }),
+      ...(isEdit ? {} : { id: catForm.id || undefined, parentId: catForm.parentId || null }),
       name: catForm.name,
-      shortName: catForm.shortName,
+      shortName: catForm.shortName.trim() || catForm.name.trim().slice(0, 60),
       description: catForm.description,
       gradientFrom: catForm.gradientFrom,
       gradientTo: catForm.gradientTo,
@@ -166,7 +256,12 @@ export function AdminTaxonomyManager({
       isEdit ? `/api/admin/categories/${encodeURIComponent(catForm.id)}` : "/api/admin/categories",
       { method: isEdit ? "PATCH" : "POST", body: JSON.stringify(payload) }
     );
-    if (ok) setCatForm(null);
+    if (ok) {
+      if (catForm.parentId) {
+        setExpandedCats((prev) => new Set(prev).add(catForm.parentId));
+      }
+      setCatForm(null);
+    }
   }
 
   async function saveCity(e: React.FormEvent) {
@@ -253,7 +348,7 @@ export function AdminTaxonomyManager({
             Categories, Cities &amp; Attributes
           </h1>
           <p className="text-sm text-[#6c7791]">
-            Manage marketplace categories, cities and category-specific listing attributes.
+            Manage the {majorCategories.length} major categories &amp; {subcategoryCount} subcategories, cities and category-specific listing attributes.
           </p>
         </div>
       </div>
@@ -289,26 +384,78 @@ export function AdminTaxonomyManager({
       {/* CATEGORIES */}
       {tab === "categories" && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                setFormError(null);
-                setCatForm({ ...emptyCategoryForm });
-              }}
-              className="inline-flex items-center gap-2 bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Add Category
-            </button>
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6c7791]">Major Categories</span>
+              <b className="block font-display text-2xl font-extrabold text-[#0f1d36] mt-0.5">{majorCategories.length}</b>
+            </div>
+            <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6c7791]">Subcategories</span>
+              <b className="block font-display text-2xl font-extrabold text-[#0f1d36] mt-0.5">{subcategoryCount}</b>
+            </div>
+            <div className="bg-white border border-[#e6e8ee] rounded-2xl p-4">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6c7791]">Total Categories</span>
+              <b className="block font-display text-2xl font-extrabold text-[#0f8a5f] mt-0.5">{categories.length}</b>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-4 h-4 text-[#6c7791] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={catSearch}
+                onChange={(e) => setCatSearch(e.target.value)}
+                placeholder="Search major categories or subcategories…"
+                aria-label="Search categories"
+                className={`${inputCls} pl-9`}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExpandedCats(new Set(majorCategories.map((c) => c.id)))}
+                className="border border-[#e6e8ee] bg-white hover:border-[#0f8a5f] px-3 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Expand all
+              </button>
+              <button
+                type="button"
+                onClick={() => setExpandedCats(new Set())}
+                className="border border-[#e6e8ee] bg-white hover:border-[#0f8a5f] px-3 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Collapse all
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setCatForm({ ...emptyCategoryForm });
+                }}
+                className="inline-flex items-center gap-2 bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Add Category
+              </button>
+            </div>
           </div>
 
           {catForm && (
             <form onSubmit={saveCategory} className="bg-white border border-[#e6e8ee] rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-bold text-[#0f1d36]">
-                  {catForm.editing ? `Edit Category: ${catForm.id}` : "New Category"}
-                </h2>
+                <div>
+                  <h2 className="font-bold text-[#0f1d36]">
+                    {catForm.editing
+                      ? `${catForm.parentId ? "Edit Subcategory" : "Edit Category"}: ${catForm.id}`
+                      : catForm.parentId
+                        ? `New Subcategory in ${categoryName.get(catForm.parentId) ?? catForm.parentId}`
+                        : "New Major Category"}
+                  </h2>
+                  {catForm.editing && catForm.parentId && (
+                    <p className="text-xs text-[#6c7791] mt-0.5">
+                      Subcategory of {categoryName.get(catForm.parentId) ?? catForm.parentId}
+                    </p>
+                  )}
+                </div>
                 <button type="button" onClick={() => setCatForm(null)} className="p-1.5 text-[#6c7791] hover:text-[#0f1d36] cursor-pointer">
                   <X className="w-4 h-4" />
                 </button>
@@ -316,22 +463,50 @@ export function AdminTaxonomyManager({
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {!catForm.editing && (
                   <div>
+                    <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Parent Category</label>
+                    <select
+                      value={catForm.parentId}
+                      onChange={(e) => {
+                        const parentId = e.target.value;
+                        const parent = majorCategories.find((c) => c.id === parentId);
+                        setCatForm({
+                          ...catForm,
+                          parentId,
+                          gradientFrom: parent?.gradientFrom ?? catForm.gradientFrom,
+                          gradientTo: parent?.gradientTo ?? catForm.gradientTo,
+                        });
+                      }}
+                      className={inputCls}
+                    >
+                      <option value="">None — Major Category</option>
+                      {majorCategories.map((major) => (
+                        <option key={major.id} value={major.id}>
+                          {major.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {!catForm.editing && (
+                  <div>
                     <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Slug ID (optional)</label>
                     <input
                       value={catForm.id}
                       onChange={(e) => setCatForm({ ...catForm, id: e.target.value })}
-                      placeholder="auto from name"
+                      placeholder={catForm.parentId ? "auto from parent + name" : "auto from name"}
                       className={inputCls}
                     />
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Name *</label>
+                  <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">
+                    {catForm.parentId ? "Subcategory Name *" : "Category Name *"}
+                  </label>
                   <input
                     required
                     value={catForm.name}
                     onChange={(e) => setCatForm({ ...catForm, name: e.target.value })}
-                    placeholder="e.g. Home & Garden"
+                    placeholder={catForm.parentId ? "e.g. Offset Printing" : "e.g. Real Estate & Property"}
                     className={inputCls}
                   />
                 </div>
@@ -340,7 +515,7 @@ export function AdminTaxonomyManager({
                   <input
                     value={catForm.shortName}
                     onChange={(e) => setCatForm({ ...catForm, shortName: e.target.value })}
-                    placeholder="Shown on cards & chips"
+                    placeholder="Shown on cards & chips (defaults to name)"
                     className={inputCls}
                   />
                 </div>
@@ -353,20 +528,24 @@ export function AdminTaxonomyManager({
                     className={inputCls}
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Gradient From</label>
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={catForm.gradientFrom} onChange={(e) => setCatForm({ ...catForm, gradientFrom: e.target.value })} className="w-10 h-10 rounded-lg border border-[#e6e8ee] cursor-pointer" />
-                    <input value={catForm.gradientFrom} onChange={(e) => setCatForm({ ...catForm, gradientFrom: e.target.value })} className={inputCls} />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Gradient To</label>
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={catForm.gradientTo} onChange={(e) => setCatForm({ ...catForm, gradientTo: e.target.value })} className="w-10 h-10 rounded-lg border border-[#e6e8ee] cursor-pointer" />
-                    <input value={catForm.gradientTo} onChange={(e) => setCatForm({ ...catForm, gradientTo: e.target.value })} className={inputCls} />
-                  </div>
-                </div>
+                {!catForm.parentId && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Gradient From</label>
+                      <div className="flex items-center gap-2">
+                        <input type="color" value={catForm.gradientFrom} onChange={(e) => setCatForm({ ...catForm, gradientFrom: e.target.value })} className="w-10 h-10 rounded-lg border border-[#e6e8ee] cursor-pointer" />
+                        <input value={catForm.gradientFrom} onChange={(e) => setCatForm({ ...catForm, gradientFrom: e.target.value })} className={inputCls} />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Gradient To</label>
+                      <div className="flex items-center gap-2">
+                        <input type="color" value={catForm.gradientTo} onChange={(e) => setCatForm({ ...catForm, gradientTo: e.target.value })} className="w-10 h-10 rounded-lg border border-[#e6e8ee] cursor-pointer" />
+                        <input value={catForm.gradientTo} onChange={(e) => setCatForm({ ...catForm, gradientTo: e.target.value })} className={inputCls} />
+                      </div>
+                    </div>
+                  </>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">Sort Order</label>
                   <input
@@ -377,6 +556,11 @@ export function AdminTaxonomyManager({
                   />
                 </div>
               </div>
+              {catForm.parentId && (
+                <p className="text-xs text-[#6c7791]">
+                  Subcategories inherit the gradient colors of their parent major category.
+                </p>
+              )}
               <label className="inline-flex items-center gap-2 text-sm font-semibold cursor-pointer">
                 <input
                   type="checkbox"
@@ -388,7 +572,7 @@ export function AdminTaxonomyManager({
               </label>
               <div className="flex gap-2">
                 <button type="submit" disabled={busy} className="bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer">
-                  {busy ? "Saving…" : "Save Category"}
+                  {busy ? "Saving…" : catForm.parentId ? "Save Subcategory" : "Save Category"}
                 </button>
                 <button type="button" onClick={() => setCatForm(null)} className="border border-[#e6e8ee] px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer">
                   Cancel
@@ -397,84 +581,169 @@ export function AdminTaxonomyManager({
             </form>
           )}
 
-          <div className="bg-white border border-[#e6e8ee] rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-[#f7f8fb] text-xs uppercase text-[#6c7791]">
-                  <tr>
-                    <th className="text-left px-4 py-3">Category</th>
-                    <th className="text-left px-4 py-3">Slug</th>
-                    <th className="text-left px-4 py-3">Listings</th>
-                    <th className="text-left px-4 py-3">Order</th>
-                    <th className="text-left px-4 py-3">Status</th>
-                    <th className="text-right px-4 py-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {categories.map((cat) => (
-                    <tr key={cat.id} className="border-t border-[#e6e8ee]">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-8 h-8 rounded-lg shrink-0" style={{ background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})` }} />
-                          <div className="min-w-0">
-                            <b className="block text-[#0f1d36]">{cat.name}</b>
-                            <span className="text-xs text-[#6c7791]">{cat.shortName}</span>
+          <div className="space-y-3">
+            {filteredMajorCategories.length === 0 ? (
+              <div className="bg-white border border-dashed border-[#c5cad6] rounded-2xl p-10 text-center text-sm text-[#6c7791]">
+                No categories match your search.
+              </div>
+            ) : (
+              filteredMajorCategories.map((cat) => {
+                const subs = subcategoriesByParent.get(cat.id) ?? [];
+                const majorMatches =
+                  !catSearchTerm ||
+                  cat.name.toLowerCase().includes(catSearchTerm) ||
+                  cat.id.toLowerCase().includes(catSearchTerm);
+                const visibleSubs =
+                  !catSearchTerm || majorMatches
+                    ? subs
+                    : subs.filter(
+                        (sub) =>
+                          sub.name.toLowerCase().includes(catSearchTerm) ||
+                          sub.id.toLowerCase().includes(catSearchTerm)
+                      );
+                const isExpanded = expandedCats.has(cat.id) || Boolean(catSearchTerm);
+                return (
+                  <div key={cat.id} className="bg-white border border-[#e6e8ee] rounded-2xl overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(cat.id)}
+                        aria-label={`Toggle subcategories of ${cat.name}`}
+                        className="p-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] cursor-pointer"
+                      >
+                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                      </button>
+                      <span
+                        className="w-9 h-9 rounded-xl shrink-0"
+                        style={{ background: `linear-gradient(135deg, ${cat.gradientFrom}, ${cat.gradientTo})` }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <b className="text-[#0f1d36]">{cat.name}</b>
+                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#eef2ff] text-[#4338ca]">
+                            {subs.length} subcategories
+                          </span>
+                          <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${cat.isActive ? "bg-[#e8f6ef] text-[#0a6b49]" : "bg-[#fdecea] text-[#d92d20]"}`}>
+                            {cat.isActive ? "Active" : "Hidden"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#6c7791] mt-0.5">
+                          <span>{cat.shortName}</span>
+                          <code className="text-[11px] bg-[#f4f6fa] px-1.5 py-0.5 rounded-md">{cat.id}</code>
+                          <span>{cat.listingsCount} {cat.listingsCount === 1 ? "listing" : "listings"}</span>
+                          <span>Order {cat.sortOrder}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openSubcategoryForm(cat)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold cursor-pointer"
+                          title="Add subcategory"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Sub
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditCategory(cat)}
+                          className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] cursor-pointer"
+                          title="Edit"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleCategoryActive(cat)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold cursor-pointer"
+                        >
+                          {cat.isActive ? "Hide" : "Activate"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(`/api/admin/categories/${encodeURIComponent(cat.id)}`, `category "${cat.name}"${subs.length > 0 ? ` and its ${subs.length} subcategories` : ""}`)}
+                          className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] cursor-pointer"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="border-t border-[#e6e8ee] bg-[#fafbfc] px-4 py-3">
+                        {visibleSubs.length === 0 ? (
+                          <p className="text-xs text-[#6c7791] px-2 py-3">
+                            No subcategories yet. Use &quot;Add Sub&quot; to create one.
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                              <thead className="text-[11px] uppercase text-[#6c7791]">
+                                <tr>
+                                  <th className="text-left px-3 py-2 font-bold">Subcategory</th>
+                                  <th className="text-left px-3 py-2 font-bold">Slug</th>
+                                  <th className="text-left px-3 py-2 font-bold">Listings</th>
+                                  <th className="text-left px-3 py-2 font-bold">Order</th>
+                                  <th className="text-left px-3 py-2 font-bold">Status</th>
+                                  <th className="text-right px-3 py-2 font-bold">Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleSubs.map((sub) => (
+                                  <tr key={sub.id} className="border-t border-[#e6e8ee]">
+                                    <td className="px-3 py-2.5">
+                                      <b className="text-[#0f1d36] font-semibold">{sub.name}</b>
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <code className="text-[11px] bg-white border border-[#e6e8ee] px-2 py-1 rounded-md">{sub.id}</code>
+                                    </td>
+                                    <td className="px-3 py-2.5 font-semibold">{sub.listingsCount}</td>
+                                    <td className="px-3 py-2.5">{sub.sortOrder}</td>
+                                    <td className="px-3 py-2.5">
+                                      <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${sub.isActive ? "bg-[#e8f6ef] text-[#0a6b49]" : "bg-[#fdecea] text-[#d92d20]"}`}>
+                                        {sub.isActive ? "Active" : "Hidden"}
+                                      </span>
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => startEditCategory(sub)}
+                                          className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] cursor-pointer"
+                                          title="Edit"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => toggleCategoryActive(sub)}
+                                          className="px-2.5 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold cursor-pointer"
+                                        >
+                                          {sub.isActive ? "Hide" : "Activate"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => removeItem(`/api/admin/categories/${encodeURIComponent(sub.id)}`, `subcategory "${sub.name}"`)}
+                                          className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] cursor-pointer"
+                                          title="Delete"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3"><code className="text-xs bg-[#f4f6fa] px-2 py-1 rounded-md">{cat.id}</code></td>
-                      <td className="px-4 py-3 font-semibold">{cat.listingsCount}</td>
-                      <td className="px-4 py-3">{cat.sortOrder}</td>
-                      <td className="px-4 py-3">
-                        <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${cat.isActive ? "bg-[#e8f6ef] text-[#0a6b49]" : "bg-[#fdecea] text-[#d92d20]"}`}>
-                          {cat.isActive ? "Active" : "Hidden"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormError(null);
-                              setCatForm({
-                                editing: true,
-                                id: cat.id,
-                                name: cat.name,
-                                shortName: cat.shortName,
-                                description: cat.description || "",
-                                gradientFrom: cat.gradientFrom,
-                                gradientTo: cat.gradientTo,
-                                sortOrder: cat.sortOrder,
-                                isActive: cat.isActive,
-                              });
-                            }}
-                            className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] cursor-pointer"
-                            title="Edit"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleCategoryActive(cat)}
-                            className="px-2.5 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold cursor-pointer"
-                          >
-                            {cat.isActive ? "Hide" : "Activate"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(`/api/admin/categories/${encodeURIComponent(cat.id)}`, `category "${cat.name}"`)}
-                            className="p-2 rounded-lg border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] cursor-pointer"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       )}
@@ -670,11 +939,22 @@ export function AdminTaxonomyManager({
               className="border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
             >
               <option value="">All categories</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
+              <optgroup label="Major Categories">
+                {majorCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Subcategories">
+                {categories
+                  .filter((cat) => cat.parentId)
+                  .map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {categoryName.get(cat.parentId || "") ?? ""} — {cat.name}
+                    </option>
+                  ))}
+              </optgroup>
             </select>
             <button
               type="button"
@@ -713,11 +993,22 @@ export function AdminTaxonomyManager({
                     className={`${inputCls} disabled:bg-[#f7f8fb] disabled:text-[#6c7791]`}
                   >
                     <option value="">Select category</option>
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
+                    <optgroup label="Major Categories">
+                      {majorCategories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Subcategories">
+                      {categories
+                        .filter((cat) => cat.parentId)
+                        .map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {categoryName.get(cat.parentId || "") ?? ""} — {cat.name}
+                          </option>
+                        ))}
+                    </optgroup>
                   </select>
                 </div>
                 <div>

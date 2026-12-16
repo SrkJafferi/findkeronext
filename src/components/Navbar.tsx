@@ -269,6 +269,16 @@ export function Navbar({ user, transparent = false }: NavbarProps) {
           )}
         </div>
 
+        <button
+          type="button"
+          onClick={() => setMenuOpen(!menuOpen)}
+          className="hidden md:flex lg:hidden p-2 rounded-xl text-white hover:bg-white/10 shrink-0"
+          aria-label="Toggle Menu"
+          aria-expanded={menuOpen}
+        >
+          {menuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+        </button>
+
         <div className="md:hidden ml-auto flex items-center gap-1.5">
           {user && <NotificationBell user={user} />}
           <button
@@ -282,7 +292,7 @@ export function Navbar({ user, transparent = false }: NavbarProps) {
       </div>
 
       {menuOpen && (
-        <div className="md:hidden bg-[#0b1a33] border-t border-white/10 px-4 py-4 space-y-2">
+        <div className="lg:hidden bg-[#0b1a33] border-t border-white/10 px-4 py-4 space-y-2">
           {!transparent && (
             <form onSubmit={handleSearchSubmit} role="search" className="relative mb-3">
               <Search className="w-4 h-4 text-white/55 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

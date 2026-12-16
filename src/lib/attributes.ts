@@ -1,5 +1,3 @@
-import type { CategoryId } from "@/lib/constants";
-
 export interface CategoryAttributeDef {
   key: string;
   label: string;
@@ -115,23 +113,30 @@ const EVENTS: CategoryAttributeDef[] = [
   { key: "team_size", label: "Team / Crew", placeholder: "e.g. 3–4 Crew Members" },
 ];
 
-export const CATEGORY_ATTRIBUTES: Record<CategoryId, CategoryAttributeDef[]> = {
-  mobiles: MOBILES,
-  cars: CARS,
-  property: PROPERTY,
-  electronics: ELECTRONICS,
-  fashion: FASHION,
-  shops: SHOPS,
-  services: SERVICES,
-  food: FOOD,
-  jobs: JOBS,
-  health: HEALTH,
-  education: EDUCATION,
-  events: EVENTS,
+// Retail & Wholesale combines shop details, electronics specs and mobile specs.
+const RETAIL_WHOLESALE: CategoryAttributeDef[] = [
+  ...SHOPS,
+  ...ELECTRONICS,
+  ...MOBILES.filter(
+    (def) => !SHOPS.some((s) => s.key === def.key) && !ELECTRONICS.some((e) => e.key === def.key)
+  ),
+];
+
+export const CATEGORY_ATTRIBUTES: Record<string, CategoryAttributeDef[]> = {
+  "retail-wholesale": RETAIL_WHOLESALE,
+  automotive: CARS,
+  "real-estate-property": PROPERTY,
+  construction: SERVICES,
+  "food-beverage": FOOD,
+  healthcare: HEALTH,
+  "education-training": EDUCATION,
+  "fashion-lifestyle": FASHION,
+  "entertainment-media": EVENTS,
+  "professional-services": JOBS,
 };
 
 export function getCategoryAttributes(category: string): CategoryAttributeDef[] {
-  return CATEGORY_ATTRIBUTES[category as CategoryId] ?? [];
+  return CATEGORY_ATTRIBUTES[category] ?? [];
 }
 
 export function sanitizeAttributes(category: string, raw: unknown): Record<string, string> {

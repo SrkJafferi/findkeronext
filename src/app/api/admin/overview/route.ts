@@ -13,9 +13,11 @@ export async function GET() {
     }
 
     const listingsRows = await dbQuery<RowDataPacket[]>(
-      `SELECT l.*, u.name AS seller_name, u.email AS seller_email, u.business_name AS seller_business_name
+      `SELECT l.*, u.name AS seller_name, u.email AS seller_email, u.business_name AS seller_business_name,
+              sc.name AS subcategory_name
        FROM listings l
        JOIN users u ON u.id = l.seller_id
+       LEFT JOIN categories sc ON sc.id = l.subcategory
        ORDER BY l.created_at DESC
        LIMIT 1000`
     );
