@@ -53,7 +53,8 @@ export async function PATCH(req: Request) {
     if (rawLogoUrl) {
       if (
         !rawLogoUrl.startsWith("/api/uploads/logos/") &&
-        !rawLogoUrl.startsWith("/amanat-shield/")
+        !rawLogoUrl.startsWith("/amanat-shield/") &&
+        !rawLogoUrl.startsWith("/al-mistar/")
       ) {
         return NextResponse.json({ error: "Invalid logo image." }, { status: 400 });
       }

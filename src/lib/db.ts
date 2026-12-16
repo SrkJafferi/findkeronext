@@ -1594,6 +1594,99 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: "014_al_mistar_printers_business",
+    run: async (conn) => {
+      const sellerEmail = "almistarprinters@findkero.com";
+      const sellerPhone = "0314-3588941";
+      const about =
+        "AL MISTAR PRINTERS is a printing press and printing services business. Owners: Kurram Shahzad and Awais Abdullah. Contact us at 051-8432971, 0314-3588941, or 0333-5427034 for all your printing needs.";
+
+      const [existingUsers] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM users WHERE email = ? LIMIT 1",
+        [sellerEmail]
+      );
+      let sellerId = existingUsers[0]?.id ? String(existingUsers[0].id) : "";
+      if (!sellerId) {
+        sellerId = crypto.randomUUID();
+        await conn.query(
+          `INSERT INTO users
+            (id, name, email, phone, city, role, package_tier, package_status, package_started_at, package_expires_at,
+             business_name, store_slug, logo_url, about, address, verified, password_hash)
+           VALUES (?, 'Kurram Shahzad & Awais Abdullah', ?, ?, 'Islamabad', 'seller', 'premium', 'active',
+             NOW(), DATE_ADD(NOW(), INTERVAL 30 DAY), 'AL MISTAR PRINTERS', 'al-mistar-printers', '/al-mistar/logo.jpg', ?,
+             'Islamabad, Pakistan', 1, ?)`,
+          [sellerId, sellerEmail, sellerPhone, about, hashPasswordSync("AlMistar@12345")]
+        );
+      } else {
+        await conn.query(
+          `UPDATE users
+           SET name = 'Kurram Shahzad & Awais Abdullah', phone = ?, city = 'Islamabad', role = 'seller',
+               package_tier = 'premium', package_status = 'active',
+               package_started_at = COALESCE(package_started_at, NOW()),
+               package_expires_at = CASE WHEN package_expires_at IS NULL OR package_expires_at <= NOW()
+                 THEN DATE_ADD(NOW(), INTERVAL 30 DAY) ELSE package_expires_at END,
+               business_name = 'AL MISTAR PRINTERS', store_slug = 'al-mistar-printers',
+               logo_url = '/al-mistar/logo.jpg', about = ?, address = COALESCE(address, 'Islamabad, Pakistan'),
+               verified = 1
+           WHERE id = ?`,
+          [sellerPhone, about, sellerId]
+        );
+      }
+
+      const listingTitle = "AL MISTAR PRINTERS – Printing Press & Printing Services";
+      const [existingListings] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM listings WHERE seller_id = ? AND title = ? LIMIT 1",
+        [sellerId, listingTitle]
+      );
+      if (existingListings.length === 0) {
+        await conn.query(
+          `INSERT INTO listings
+            (id, seller_id, title, category, city, area, price, unit, item_condition, phone, description,
+             images_json, video_url, attributes_json, package_tier, status, verified, is_sample)
+           VALUES (?, ?, ?, 'shops', 'Islamabad', 'Islamabad', NULL, 'Custom order', 'new', ?, ?, ?, NULL, ?, 'premium', 'approved', 1, 0)`,
+          [
+            crypto.randomUUID(),
+            sellerId,
+            listingTitle,
+            sellerPhone,
+            "AL MISTAR PRINTERS is a printing press and printing services business by Kurram Shahzad and Awais Abdullah. Contact 051-8432971, 0314-3588941, or 0333-5427034 for custom printing orders and inquiries.",
+            JSON.stringify(["/al-mistar/logo.jpg"]),
+            JSON.stringify({ business_type: "Printing Press & Printing Services" }),
+          ]
+        );
+      }
+
+      const [existingInvoices] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM package_invoices WHERE user_id = ? LIMIT 1",
+        [sellerId]
+      );
+      if (existingInvoices.length === 0) {
+        const [periodRows] = await conn.query<
+          (RowDataPacket & { package_started_at: Date | string | null; package_expires_at: Date | string | null })[]
+        >(
+          "SELECT package_started_at, package_expires_at FROM users WHERE id = ? LIMIT 1",
+          [sellerId]
+        );
+        const startedAt = periodRows[0]?.package_started_at ? new Date(periodRows[0].package_started_at) : new Date();
+        const expiresAt = periodRows[0]?.package_expires_at
+          ? new Date(periodRows[0].package_expires_at)
+          : new Date(startedAt.getTime() + 30 * 86400000);
+        await conn.query(
+          `INSERT INTO package_invoices
+            (id, invoice_no, user_id, package_tier, billing_cycle, amount, payment_method, period_start, period_end, status)
+           VALUES (?, ?, ?, 'premium', 'monthly', 1500, 'Manual / Admin', ?, ?, 'paid')`,
+          [
+            crypto.randomUUID(),
+            `FK-${new Date().getFullYear()}-AM01`,
+            sellerId,
+            startedAt,
+            expiresAt,
+          ]
+        );
+      }
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {

@@ -252,7 +252,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [adError, setAdError] = useState<string | null>(null);
 
   // Filters for listings
-  const [statusFilter, setStatusFilter] = useState<"pending" | "approved" | "rejected" | "">("pending");
+  const [statusFilter, setStatusFilter] = useState<"pending" | "approved" | "rejected" | "">("");
   const [listSearch, setListSearch] = useState("");
   const [catFilter, setCatFilter] = useState("");
   const [cityFilter, setCityFilter] = useState("");
@@ -277,6 +277,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const [elUnit, setElUnit] = useState("");
   const [elCond, setElCond] = useState<"new" | "used" | "service">("new");
   const [elDesc, setElDesc] = useState("");
+  const [elImages, setElImages] = useState<string[]>([]);
   const [elVideoUrl, setElVideoUrl] = useState("");
   const [elStatus, setElStatus] = useState<"pending" | "approved" | "rejected" | "sold">("approved");
   const [elTier, setElTier] = useState<PackageTier>("basic");
@@ -562,6 +563,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       setElUnit(listing.unit || "");
       setElCond(listing.itemCondition);
       setElDesc(listing.description || "");
+      setElImages(listing.images || []);
       setElVideoUrl(listing.videoUrl || "");
       setElStatus(listing.status);
       setElTier(listing.packageTier);
@@ -601,6 +603,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
             unit: elUnit,
             itemCondition: elCond,
             description: elDesc,
+            images: elImages,
             videoUrl: elVideoUrl,
             status: elStatus,
             packageTier: elTier,
@@ -1245,14 +1248,6 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         </button>
 
         <Link
-          href="/account?new=1"
-          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-bold bg-[#ffb627] text-[#0b1a33] hover:brightness-95 transition mb-1"
-        >
-          <Plus className="w-4 h-4" />
-          Post Listing
-        </Link>
-
-        <Link
           href="/"
           className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-white/75 hover:bg-white/8 hover:text-white transition"
         >
@@ -1820,10 +1815,10 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                   <div className="flex bg-white border border-[#e6e8ee] rounded-xl p-1">
                     {(
                       [
+                        ["", "All"],
                         ["pending", "Pending"],
                         ["approved", "Approved"],
                         ["rejected", "Rejected"],
-                        ["", "All"],
                       ] as const
                     ).map(([val, label]) => (
                       <button
@@ -1900,10 +1895,27 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                         filteredListings.map((l) => (
                           <tr key={l.id} className="hover:bg-[#fafbfc]">
                             <td className="py-3.5 px-4">
-                              <b className="block text-[#0f1d36]">{l.title}</b>
-                              <small className="text-xs text-[#6c7791]">
-                                {l.sellerBusinessName || l.sellerName} · {l.city} · {l.phone}
-                              </small>
+                              <div className="flex items-center gap-3">
+                                {l.images && l.images.length > 0 ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={l.images[0]}
+                                    alt={l.title}
+                                    className="w-12 h-12 rounded-lg object-cover border border-[#e6e8ee] bg-[#f7f8fb] shrink-0 cursor-pointer"
+                                    onClick={() => openConfigModal(l, null)}
+                                  />
+                                ) : (
+                                  <span className="w-12 h-12 rounded-lg border border-[#e6e8ee] bg-[#f7f8fb] text-[#9aa3b5] grid place-items-center shrink-0">
+                                    <Package className="w-5 h-5" />
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <b className="block text-[#0f1d36]">{l.title}</b>
+                                  <small className="text-xs text-[#6c7791]">
+                                    {l.sellerBusinessName || l.sellerName} · {l.city} · {l.phone}
+                                  </small>
+                                </div>
+                              </div>
                             </td>
                             <td className="py-3.5 px-4 text-xs text-[#3b4863] font-medium">
                               {l.sellerEmail || "-"}
@@ -2781,6 +2793,46 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f]">
                   Listing Configuration
                 </h3>
+                <div>
+                  <label className="block text-xs font-bold text-[#3b4863] mb-2">
+                    Listing Images ({elImages.length})
+                  </label>
+                  {elImages.length === 0 ? (
+                    <p className="text-xs text-[#6c7791] bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3.5 py-3">
+                      No images on this listing.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                      {elImages.map((img, idx) => (
+                        <div
+                          key={`${img}-${idx}`}
+                          className="relative group rounded-xl overflow-hidden border border-[#e6e8ee] bg-[#f7f8fb] aspect-square"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={img}
+                            alt={`Listing image ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setElImages((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            title="Delete image"
+                            aria-label={`Delete image ${idx + 1}`}
+                            className="absolute top-1.5 right-1.5 w-7 h-7 rounded-lg bg-[#d92d20] text-white grid place-items-center shadow-md hover:bg-[#b42318] cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-[#6c7791] mt-2">
+                    Click the X on an image to remove it, then click Save All Settings.
+                  </p>
+                </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-[#3b4863] mb-1">Title</label>

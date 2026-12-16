@@ -82,6 +82,22 @@ export async function PATCH(
           : null
       );
     }
+    if (Array.isArray(body.images)) {
+      const images = body.images
+        .filter(
+          (u: unknown): u is string =>
+            typeof u === "string" &&
+            (u.startsWith("/api/uploads/listings/") ||
+              u.startsWith("/demo-products/") ||
+              u.startsWith("/amanat-shield/") ||
+              u.startsWith("/al-mistar/") ||
+              /^https?:\/\//i.test(u))
+        )
+        .map((u: string) => u.slice(0, 500))
+        .slice(0, 10);
+      updates.push("images_json = ?");
+      params.push(JSON.stringify(images));
+    }
     if (body.videoUrl !== undefined) {
       const raw = typeof body.videoUrl === "string" ? body.videoUrl.trim().slice(0, 500) : "";
       updates.push("video_url = ?");
@@ -171,5 +187,26 @@ export async function PATCH(
   } catch (error) {
     console.error("PATCH /api/admin/listings/[id] error:", error);
     return NextResponse.json({ error: "Could not update listing." }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const user = await getCurrentUser();
+    if (!user || user.role !== "admin") {
+      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    }
+    const result = await dbExecute("DELETE FROM listings WHERE id = ?", [id]);
+    if (result.affectedRows === 0) {
+      return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("DELETE /api/admin/listings/[id] error:", error);
+    return NextResponse.json({ error: "Could not delete listing." }, { status: 500 });
   }
 }
