@@ -2,6 +2,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { dbQuery } from "@/lib/db";
 import { getCategoryAttributes, parseAttributesJson } from "@/lib/attributes";
 import { maskPhone, type PackageTier } from "@/lib/constants";
+import { expireDuePackages } from "@/lib/packages";
 import type { SessionUser } from "@/lib/auth";
 
 export interface PublicListing {
@@ -32,6 +33,10 @@ export interface PublicListing {
   isSample: boolean;
   isSaved: boolean;
   isRevealed: boolean;
+  boostUntil: string | null;
+  spotlightUntil: string | null;
+  isBoosted: boolean;
+  isSpotlight: boolean;
   createdAt: string;
 }
 
@@ -60,6 +65,8 @@ interface ListingRow extends RowDataPacket {
   reviews_count: number;
   views_count: number;
   is_sample: number;
+  boost_until?: Date | string | null;
+  spotlight_until?: Date | string | null;
   created_at: Date | string;
   is_saved?: number;
   is_revealed?: number;
@@ -81,6 +88,19 @@ export function serializeListing(
   exposePhone: boolean,
   exposeSellerEmail = false
 ): PublicListing {
+  const now = Date.now();
+  const boostUntil = row.boost_until
+    ? row.boost_until instanceof Date
+      ? row.boost_until.toISOString()
+      : String(row.boost_until)
+    : null;
+  const spotlightUntil = row.spotlight_until
+    ? row.spotlight_until instanceof Date
+      ? row.spotlight_until.toISOString()
+      : String(row.spotlight_until)
+    : null;
+  const isBoosted = Boolean(boostUntil && new Date(boostUntil).getTime() > now);
+  const isSpotlight = Boolean(spotlightUntil && new Date(spotlightUntil).getTime() > now);
   return {
     id: row.id,
     sellerId: row.seller_id,
@@ -109,6 +129,10 @@ export function serializeListing(
     isSample: Boolean(row.is_sample),
     isSaved: Boolean(row.is_saved),
     isRevealed: Boolean(row.is_revealed),
+    boostUntil,
+    spotlightUntil,
+    isBoosted,
+    isSpotlight,
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
   };
@@ -201,6 +225,8 @@ function buildListingOrderBy(
   sort: ListingFilters["sort"],
   q?: string
 ): { sql: string; params: unknown[] } {
+  const promoFirst =
+    "(CASE WHEN (l.boost_until IS NOT NULL AND l.boost_until > NOW()) OR (l.spotlight_until IS NOT NULL AND l.spotlight_until > NOW()) THEN 0 ELSE 1 END) ASC, ";
   const base =
     "CASE l.package_tier WHEN 'premium' THEN 3 WHEN 'featured' THEN 2 ELSE 1 END DESC, l.verified DESC, l.created_at DESC";
   if (sort === "newest") {
@@ -218,17 +244,18 @@ function buildListingOrderBy(
   const firstToken = q ? q.trim().split(/\s+/).filter(Boolean)[0] : undefined;
   if (firstToken) {
     return {
-      sql: `(CASE WHEN l.title LIKE ? THEN 0 ELSE 1 END) ASC, ${base}`,
+      sql: `(CASE WHEN l.title LIKE ? THEN 0 ELSE 1 END) ASC, ${promoFirst}${base}`,
       params: [`%${firstToken}%`],
     };
   }
-  return { sql: base, params: [] };
+  return { sql: `${promoFirst}${base}`, params: [] };
 }
 
 export async function queryApprovedListings(
   filters: ListingFilters,
   user: SessionUser | null
 ): Promise<PublicListing[]> {
+  await expireDuePackages();
   const built = buildListingWhere(filters, user);
   if (!built) return [];
   const order = buildListingOrderBy(filters.sort, filters.q);
@@ -269,6 +296,7 @@ export async function queryApprovedListingsPage(
   page = 1,
   pageSize = 12
 ): Promise<ListingPageResult> {
+  await expireDuePackages();
   const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const safeSize = Math.min(48, Math.max(1, Math.floor(Number(pageSize) || 12)));
   const built = buildListingWhere(filters, user);
@@ -318,6 +346,7 @@ export async function queryListingById(
   id: string,
   user: SessionUser | null
 ): Promise<PublicListing | null> {
+  await expireDuePackages();
   const viewerId = user?.id ?? "__guest__";
   const rows = await dbQuery<ListingRow[]>(
     `SELECT l.*,
@@ -361,6 +390,7 @@ export interface SellerProfile {
 }
 
 export async function getSellerProfile(sellerId: string): Promise<SellerProfile | null> {
+  await expireDuePackages();
   const rows = await dbQuery<
     (RowDataPacket & {
       id: string;
@@ -416,6 +446,7 @@ export async function getMarketplaceStats(): Promise<{
   citiesCount: number;
   leadsCount: number;
 }> {
+  await expireDuePackages();
   const [counts] = await dbQuery<RowDataPacket[]>(
     `SELECT
        (SELECT COUNT(*) FROM listings WHERE status = 'approved') AS totalListings,

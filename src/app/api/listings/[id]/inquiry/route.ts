@@ -87,8 +87,8 @@ export async function POST(
     if (existing.length === 0) {
       await dbExecute(
         `INSERT INTO contact_leads
-          (id, listing_id, seller_id, buyer_id, action_type, buyer_note, offer_amount, lead_status, reveal_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'new', 0)`,
+          (id, listing_id, seller_id, buyer_id, action_type, buyer_note, offer_amount, offer_status, lead_status, reveal_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', 0)`,
         [
           crypto.randomUUID(),
           listing.id,
@@ -97,17 +97,38 @@ export async function POST(
           type,
           message || null,
           offerAmount,
+          type === "offer" ? "pending" : "none",
         ]
+      );
+    } else if (type === "offer") {
+      await dbExecute(
+        `UPDATE contact_leads
+         SET action_type = 'offer', buyer_note = COALESCE(?, buyer_note), offer_amount = ?,
+             offer_status = 'pending', counter_amount = NULL, offer_responded_at = NULL,
+             lead_status = 'new', last_interaction_at = NOW()
+         WHERE id = ?`,
+        [message || null, offerAmount, existing[0].id]
       );
     } else {
       await dbExecute(
         `UPDATE contact_leads
-         SET action_type = ?, buyer_note = COALESCE(?, buyer_note), offer_amount = COALESCE(?, offer_amount),
+         SET action_type = 'inquiry', buyer_note = COALESCE(?, buyer_note),
              lead_status = 'new', last_interaction_at = NOW()
          WHERE id = ?`,
-        [type, message || null, offerAmount, existing[0].id]
+        [message || null, existing[0].id]
       );
     }
+
+    await createNotification({
+      userId: user.id,
+      type,
+      title: type === "offer" ? `Offer sent for "${listing.title}"` : `Inquiry sent for "${listing.title}"`,
+      message:
+        type === "offer"
+          ? `Your offer of ${formatRs(offerAmount ?? 0)} was sent to the seller. You will be notified when they respond.`
+          : `Your inquiry for "${listing.title}" was sent to the seller.`,
+      link: "/account?tab=contacted",
+    });
 
     await createNotification({
       userId: listing.seller_id,

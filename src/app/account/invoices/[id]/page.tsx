@@ -26,6 +26,7 @@ interface InvoiceDetailRow extends RowDataPacket {
   invoice_no: string;
   user_id: string;
   package_tier: PackageTier;
+  billing_cycle: "monthly" | "annual";
   amount: number | string;
   payment_method: string | null;
   payment_reference: string | null;
@@ -52,7 +53,7 @@ export default async function InvoicePage({
   }
 
   const rows = await dbQuery<InvoiceDetailRow[]>(
-    `SELECT i.id, i.invoice_no, i.user_id, i.package_tier, i.amount, i.payment_method,
+    `SELECT i.id, i.invoice_no, i.user_id, i.package_tier, i.billing_cycle, i.amount, i.payment_method,
             i.payment_reference, i.period_start, i.period_end, i.status, i.created_at,
             u.name AS buyer_name, u.business_name, u.email AS buyer_email,
             u.phone AS buyer_phone, u.city AS buyer_city
@@ -161,14 +162,18 @@ export default async function InvoicePage({
               <tbody>
                 <tr className="border-b border-[#e6e8ee]">
                   <td className="py-4">
-                    <b className="text-[#0f1d36]">{pkg.name} Package</b>
+                    <b className="text-[#0f1d36]">
+                      {pkg.name} Package · {invoice.billing_cycle === "annual" ? "Annual" : "Monthly"}
+                    </b>
                     <span className="block text-xs text-[#6c7791] mt-0.5">
                       {pkg.tagline}
                     </span>
                   </td>
                   <td className="py-4 text-xs text-[#3b4863]">
                     {formatDate(invoice.period_start)} - {formatDate(invoice.period_end)}
-                    <span className="block text-[#6c7791] mt-0.5">30 days</span>
+                    <span className="block text-[#6c7791] mt-0.5">
+                      {invoice.billing_cycle === "annual" ? "365 days" : "30 days"}
+                    </span>
                   </td>
                   <td className="py-4 text-right font-bold text-[#0f1d36]">
                     {formatRs(Number(invoice.amount))}

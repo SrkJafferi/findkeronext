@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
 import { sanitizeAttributes } from "@/lib/attributes";
-import { CATEGORIES } from "@/lib/constants";
+import { CATEGORIES, PACKAGES } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { queryListingById } from "@/lib/listings";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
@@ -58,6 +58,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    const pkg = PACKAGES[user.packageTier];
     const body = await req.json();
     const title = String(body.title ?? "").trim().slice(0, 140);
     const category = String(body.category ?? "").trim();
@@ -79,9 +80,18 @@ export async function PATCH(
               typeof u === "string" &&
               (u.startsWith("/api/uploads/listings/") || u.startsWith("/demo-products/"))
           )
-          .slice(0, 6)
+          .slice(0, pkg.maxImages)
       : [];
     const rawVideoUrl = typeof body.videoUrl === "string" ? body.videoUrl.trim().slice(0, 500) : "";
+    if (rawVideoUrl && !pkg.videoAllowed) {
+      return NextResponse.json(
+        {
+          error:
+            "Video upload is available on Pro Seller and Business Elite packages. Upgrade your package to add a product video.",
+        },
+        { status: 403 }
+      );
+    }
     const videoUrl =
       rawVideoUrl &&
       (rawVideoUrl.startsWith("/api/uploads/videos/") || /^https?:\/\//i.test(rawVideoUrl))

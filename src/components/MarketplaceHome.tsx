@@ -23,9 +23,11 @@ import {
   X,
 } from "lucide-react";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { AdBanner } from "@/components/AdBanner";
 import { FindKeroLogo } from "@/components/FindKeroLogo";
 import { ListingCard } from "@/components/ListingCard";
 import { Navbar } from "@/components/Navbar";
+import type { ActiveAd } from "@/lib/ads";
 import type { SessionUser } from "@/lib/auth";
 import {
   CATEGORIES,
@@ -46,6 +48,7 @@ interface MarketplaceHomeProps {
     leadsCount: number;
   };
   user: SessionUser | null;
+  footerAd?: ActiveAd | null;
 }
 
 const TIER_RANK: Record<PackageTier, number> = {
@@ -93,7 +96,7 @@ const HOW_STEPS = [
   },
 ];
 
-export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHomeProps) {
+export function MarketplaceHome({ initialListings, stats, user, footerAd }: MarketplaceHomeProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("");
@@ -164,7 +167,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
   }
 
   const spotlightListings = useMemo(
-    () => initialListings.filter((l) => l.packageTier === "premium").slice(0, 8),
+    () => initialListings.filter((l) => l.packageTier === "premium" || l.isSpotlight).slice(0, 8),
     [initialListings]
   );
 
@@ -539,7 +542,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
                 Premium Spotlight ({spotlightListings.length})
               </div>
               <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-[#0f1d36]">
-                Top picks from Premium sellers
+                Top picks from spotlight sellers
               </h2>
             </div>
             <div className="flex items-center gap-3">
@@ -1074,6 +1077,15 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
                           </span>
                         )}
                       </div>
+                      {pkg.priceMonthly > 0 && (
+                        <p
+                          className={`text-[11px] font-semibold mt-1 ${
+                            isPopular ? "text-[#6c7791]" : "text-white/60"
+                          }`}
+                        >
+                          or {pkg.annualLabel}/year (2 months free)
+                        </p>
+                      )}
                     </div>
 
                     <ul className="space-y-2.5 text-sm flex-1">
@@ -1105,9 +1117,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
                     >
                       {pkg.id === "basic"
                         ? "Start Free"
-                        : pkg.id === "featured"
-                          ? "Choose Featured"
-                          : "Go Premium"}
+                        : `Choose ${pkg.name}`}
                     </Link>
                   </div>
                 );
@@ -1138,8 +1148,9 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
               </summary>
               <p className="text-sm text-[#3b4863] mt-3 leading-relaxed">
                 Yes. Searching and contacting businesses or sellers is completely free for buyers.
-                Sellers can also list for free on the Basic plan, with optional Featured and Premium
-                packages for extra visibility.
+                Sellers can also list for free on the Basic plan (1 listing, 1 photo), with optional
+                Pro Seller and Business Elite plans and Ad Boost or Spotlight add-ons for extra
+                visibility.
               </p>
             </details>
 
@@ -1194,13 +1205,16 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
 
             <details className="bg-white border border-[#e6e8ee] rounded-2xl p-5">
               <summary className="font-bold text-[#0f1d36] cursor-pointer list-none flex justify-between items-center gap-3">
-                How do Basic, Featured, and Premium packages work?
+                How do Basic, Pro Seller, and Business Elite packages work?
                 <span className="text-[#0f8a5f] text-xl leading-none">+</span>
               </summary>
               <p className="text-sm text-[#3b4863] mt-3 leading-relaxed">
-                Basic is free (1 listing, standard placement). Featured (Rs 1,499/mo) gives up to 10
-                listings, a Verified badge, and higher search ranking. Premium (Rs 3,999/mo) unlocks
-                unlimited listings, Homepage Spotlight, and Seller Lead Analytics.
+                Basic is free (1 active listing with 1 photo). Pro Seller (Rs 500/month or
+                Rs 5,000/year) gives up to 10 listings, 6 photos and 1 video per listing, a Verified
+                badge and priority ranking. Business Elite (Rs 1,500/month or Rs 15,000/year)
+                unlocks unlimited listings, 10 photos per listing, Homepage Spotlight and full
+                views, saves and lead analytics. Optional add-ons include Ad Boost (Rs 500 for 7
+                days) and Spotlight (Rs 1,000 for 15 days or Rs 1,800 for 30 days).
               </p>
             </details>
           </div>
@@ -1275,6 +1289,13 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
         </div>
       </section>
 
+      {/* FOOTER AD SPACE (managed from Admin Portal > Advertisements) */}
+      {footerAd && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 w-full pt-10">
+          <AdBanner ad={footerAd} />
+        </section>
+      )}
+
       {/* FOOTER */}
       <footer className="bg-[#0b1a33] text-white/70 mt-20 pt-14 pb-8 text-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
@@ -1316,7 +1337,7 @@ export function MarketplaceHome({ initialListings, stats, user }: MarketplaceHom
                 </li>
                 <li>
                   <Link href="/#packages" className="hover:text-white">
-                    Basic, Featured &amp; Premium
+                    Basic, Pro Seller &amp; Business Elite
                   </Link>
                 </li>
                 <li>

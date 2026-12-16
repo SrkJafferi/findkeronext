@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { PAYMENT_ACCOUNTS, type PackageTier } from "@/lib/constants";
+import { PAYMENT_ACCOUNTS, type BillingCycle, type PackageTier } from "@/lib/constants";
 import { dbExecute } from "@/lib/db";
 import { notifyAdmins } from "@/lib/notifications";
 import { generateUniqueStoreSlug } from "@/lib/store";
@@ -44,6 +44,7 @@ export async function POST(req: Request) {
     const paymentReference = String(body.paymentReference ?? "").trim().slice(0, 160) || null;
     const receiptUrl = String(body.receiptUrl ?? "").trim();
     const notes = String(body.notes ?? "").trim().slice(0, 400) || null;
+    const billingCycle: BillingCycle = body.billingCycle === "annual" ? "annual" : "monthly";
 
     if (requestedTier === "basic") {
       return NextResponse.json({ error: "You are already on or above the Basic plan." }, { status: 400 });
@@ -60,12 +61,13 @@ export async function POST(req: Request) {
 
     await dbExecute(
       `INSERT INTO package_requests
-        (id, user_id, requested_tier, payment_method, payment_reference, receipt_url, notes, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        (id, user_id, requested_tier, billing_cycle, payment_method, payment_reference, receipt_url, notes, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         crypto.randomUUID(),
         user.id,
         requestedTier,
+        billingCycle,
         paymentMethod,
         paymentReference,
         receiptUrl,
@@ -81,13 +83,13 @@ export async function POST(req: Request) {
     await notifyAdmins({
       type: "package",
       title: "New package request",
-      message: `${user.businessName || user.name} requested ${requestedTier.toUpperCase()} via ${paymentMethod}.`,
+      message: `${user.businessName || user.name} requested ${requestedTier.toUpperCase()} (${billingCycle}) via ${paymentMethod}.`,
       link: "/admin",
     });
 
     return NextResponse.json({
       ok: true,
-      message: `Your ${requestedTier.toUpperCase()} upgrade request & receipt have been submitted for Admin verification.`,
+      message: `Your ${requestedTier.toUpperCase()} (${billingCycle}) request & receipt have been submitted for Admin verification.`,
     });
   } catch (error) {
     console.error("POST /api/account/upgrade error:", error);

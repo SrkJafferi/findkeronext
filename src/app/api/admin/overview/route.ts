@@ -65,6 +65,25 @@ export async function GET() {
        LIMIT 200`
     );
 
+    const adsRows = await dbQuery<RowDataPacket[]>(
+      `SELECT id, title, description, cta_text, link_url, image_url, placement, is_active, created_at
+       FROM advertisements
+       ORDER BY placement ASC, created_at DESC
+       LIMIT 100`
+    );
+
+    const addonOrderRows = await dbQuery<RowDataPacket[]>(
+      `SELECT ao.id, ao.user_id, ao.listing_id, ao.addon_id, ao.amount, ao.payment_method,
+              ao.payment_reference, ao.receipt_url, ao.notes, ao.status, ao.created_at,
+              l.title AS listing_title,
+              u.name AS user_name, u.email AS user_email, u.business_name
+       FROM addon_orders ao
+       JOIN listings l ON l.id = ao.listing_id
+       JOIN users u ON u.id = ao.user_id
+       ORDER BY FIELD(ao.status, 'pending', 'approved', 'rejected'), ao.created_at DESC
+       LIMIT 200`
+    );
+
     return NextResponse.json({
       listings: listingsRows.map((r) => serializeListing(r as never, true, true)),
       leads: leadsRows.map((r) => ({
@@ -122,6 +141,7 @@ export async function GET() {
         businessName: r.business_name ? String(r.business_name) : null,
         currentTier: String(r.current_tier),
         requestedTier: String(r.requested_tier),
+        billingCycle: String(r.billing_cycle || "monthly"),
         paymentMethod: r.payment_method ? String(r.payment_method) : null,
         paymentReference: r.payment_reference ? String(r.payment_reference) : null,
         receiptUrl: r.receipt_url ? String(r.receipt_url) : null,
@@ -148,6 +168,34 @@ export async function GET() {
             : r.resolved_at instanceof Date
               ? r.resolved_at.toISOString()
               : String(r.resolved_at),
+      })),
+      ads: adsRows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title),
+        description: r.description ? String(r.description) : null,
+        ctaText: r.cta_text ? String(r.cta_text) : null,
+        linkUrl: String(r.link_url),
+        imageUrl: r.image_url ? String(r.image_url) : null,
+        placement: String(r.placement),
+        isActive: Boolean(r.is_active),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+      addonOrders: addonOrderRows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        listingId: String(r.listing_id),
+        listingTitle: String(r.listing_title),
+        addonId: String(r.addon_id),
+        amount: Number(r.amount),
+        paymentMethod: r.payment_method ? String(r.payment_method) : null,
+        paymentReference: r.payment_reference ? String(r.payment_reference) : null,
+        receiptUrl: r.receipt_url ? String(r.receipt_url) : null,
+        notes: r.notes ? String(r.notes) : null,
+        status: String(r.status),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        userName: String(r.user_name),
+        userEmail: String(r.user_email),
+        businessName: r.business_name ? String(r.business_name) : null,
       })),
     });
   } catch (error) {

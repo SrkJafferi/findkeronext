@@ -47,14 +47,20 @@ export const CITIES: { name: string; gradient: [string, string]; image: string }
 ];
 
 export type PackageTier = "basic" | "featured" | "premium";
+export type BillingCycle = "monthly" | "annual";
 
 export interface PackageConfig {
   id: PackageTier;
   name: string;
   priceMonthly: number;
   priceLabel: string;
+  priceAnnual: number;
+  annualLabel: string;
   periodLabel: string;
   maxListings: number | null; // null = unlimited
+  maxImages: number;
+  videoAllowed: boolean;
+  analytics: boolean;
   rankWeight: number;
   tagline: string;
   features: string[];
@@ -67,50 +73,130 @@ export const PACKAGES: Record<PackageTier, PackageConfig> = {
     name: "Basic",
     priceMonthly: 0,
     priceLabel: "Free",
+    priceAnnual: 0,
+    annualLabel: "Free",
     periodLabel: "Forever free",
     maxListings: 1,
+    maxImages: 1,
+    videoAllowed: false,
+    analytics: false,
     rankWeight: 1,
-    tagline: "Get started on FindKero at zero cost",
+    tagline: "Free start with 1 listing and 1 photo",
     features: [
       "1 active listing",
+      "1 photo per listing",
       "Protected Call & WhatsApp leads",
+      "Basic store page",
       "Standard marketplace placement",
     ],
   },
   featured: {
     id: "featured",
-    name: "Featured",
-    priceMonthly: 1499,
-    priceLabel: "Rs 1,499",
+    name: "Pro Seller",
+    priceMonthly: 500,
+    priceLabel: "Rs 500",
+    priceAnnual: 5000,
+    annualLabel: "Rs 5,000",
     periodLabel: "/month",
     maxListings: 10,
+    maxImages: 6,
+    videoAllowed: true,
+    analytics: true,
     rankWeight: 2,
     popular: true,
-    tagline: "Stand out and rank above Basic sellers",
+    tagline: "More listings, photos and priority ranking",
     features: [
       "Up to 10 active listings",
-      "Verified seller badge",
+      "6 photos + 1 video per listing",
+      "Verified Seller badge",
       "Priority placement in search results",
-      "Gold Featured badge on every product",
+      "Lead alerts + views & saves analytics",
     ],
   },
   premium: {
     id: "premium",
-    name: "Premium",
-    priceMonthly: 3999,
-    priceLabel: "Rs 3,999",
+    name: "Business Elite",
+    priceMonthly: 1500,
+    priceLabel: "Rs 1,500",
+    priceAnnual: 15000,
+    annualLabel: "Rs 15,000",
     periodLabel: "/month",
     maxListings: null,
+    maxImages: 10,
+    videoAllowed: true,
+    analytics: true,
     rankWeight: 3,
-    tagline: "Maximum visibility, spotlight & buyer analytics",
+    tagline: "Unlimited listings, spotlight and full analytics",
     features: [
-      "Unlimited product & business listings",
+      "Unlimited active listings",
+      "10 photos + 1 video per listing",
       "Homepage Spotlight carousel placement",
       "Highest search & category ranking",
-      "Verified badge + Seller Lead Analytics",
+      "Verified business badge + full analytics",
     ],
   },
 };
+
+export type AddonId = "boost_7" | "spotlight_15" | "spotlight_30";
+
+export interface AddonConfig {
+  id: AddonId;
+  name: string;
+  description: string;
+  price: number;
+  priceLabel: string;
+  days: number;
+  type: "boost" | "spotlight";
+}
+
+export const ADDONS: AddonConfig[] = [
+  {
+    id: "boost_7",
+    name: "Ad Boost",
+    description: "Push one listing to the top of search results for 7 days.",
+    price: 500,
+    priceLabel: "Rs 500",
+    days: 7,
+    type: "boost",
+  },
+  {
+    id: "spotlight_15",
+    name: "Spotlight 15 Days",
+    description: "Feature one listing in the Homepage Spotlight carousel for 15 days.",
+    price: 1000,
+    priceLabel: "Rs 1,000",
+    days: 15,
+    type: "spotlight",
+  },
+  {
+    id: "spotlight_30",
+    name: "Spotlight 30 Days",
+    description: "Feature one listing in the Homepage Spotlight carousel for 30 days.",
+    price: 1800,
+    priceLabel: "Rs 1,800",
+    days: 30,
+    type: "spotlight",
+  },
+];
+
+export function getAddon(id: string): AddonConfig | undefined {
+  return ADDONS.find((addon) => addon.id === id);
+}
+
+export type AdPlacement = "home_footer" | "listing_detail";
+
+export const AD_PLACEMENTS: { id: AdPlacement; label: string; description: string }[] = [
+  {
+    id: "home_footer",
+    label: "Homepage (above footer)",
+    description: "Horizontal banner shown above the homepage footer",
+  },
+  {
+    id: "listing_detail",
+    label: "Product detail (below header)",
+    description: "Horizontal banner shown below the header on listing detail pages",
+  },
+];
 
 export interface PaymentAccount {
   id: string;

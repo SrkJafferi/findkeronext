@@ -16,6 +16,7 @@ import {
   ImagePlus,
   Landmark,
   Lock,
+  Megaphone,
   MessageCircle,
   MessageSquareText,
   Package,
@@ -34,14 +35,18 @@ import { Navbar } from "@/components/Navbar";
 import type { SessionUser } from "@/lib/auth";
 import { getCategoryAttributes } from "@/lib/attributes";
 import {
+  ADDONS,
   CATEGORIES,
   CITIES,
   PACKAGES,
   PAYMENT_ACCOUNTS,
   formatRs,
+  getAddon,
   getCategory,
   timeAgo,
   toWhatsAppNumber,
+  type AddonId,
+  type BillingCycle,
   type PackageTier,
 } from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
@@ -55,12 +60,16 @@ interface ContactedItem {
   area: string | null;
   price: number | null;
   unit: string | null;
-  phone: string;
+  phone: string | null;
+  maskedPhone: string;
   packageTier: string;
   sellerName: string;
   actionType: string;
   buyerNote: string | null;
   offerAmount: number | null;
+  offerStatus: string;
+  counterAmount: number | null;
+  offerRespondedAt: string | null;
   createdAt: string;
   lastInteractionAt: string;
 }
@@ -77,6 +86,9 @@ interface SellerLeadItem {
   actionType: string;
   buyerNote: string | null;
   offerAmount: number | null;
+  offerStatus: string;
+  counterAmount: number | null;
+  offerRespondedAt: string | null;
   leadStatus: string;
   revealCount: number;
   createdAt: string;
@@ -86,6 +98,7 @@ interface SellerLeadItem {
 interface PackageRequestRow {
   id: string;
   requested_tier: PackageTier;
+  billing_cycle: string;
   payment_method: string | null;
   payment_reference: string | null;
   receipt_url: string | null;
@@ -97,11 +110,17 @@ interface PackageRequestRow {
 interface SellerAnalytics {
   totalLeads: number;
   totalReveals: number;
+  totalOffers: number;
+  totalViews: number;
+  totalSaves: number;
   byListing: Array<{
     id: string;
     title: string;
+    viewsCount: number;
+    savesCount: number;
     leadsCount: number;
     revealsCount: number;
+    offersCount: number;
   }>;
 }
 
@@ -109,11 +128,26 @@ interface InvoiceRow {
   id: string;
   invoiceNo: string;
   packageTier: PackageTier;
+  billingCycle: string;
   amount: number;
   paymentMethod: string | null;
   paymentReference: string | null;
   periodStart: string;
   periodEnd: string;
+  status: string;
+  createdAt: string;
+}
+
+interface AddonOrderRow {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  addonId: string;
+  amount: number;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  receiptUrl: string | null;
+  notes: string | null;
   status: string;
   createdAt: string;
 }
@@ -126,6 +160,7 @@ interface OverviewResponse {
   sellerLeads: SellerLeadItem[];
   packageRequests: PackageRequestRow[];
   invoices: InvoiceRow[];
+  addonOrders: AddonOrderRow[];
   sellerAnalytics: SellerAnalytics | null;
 }
 
@@ -214,6 +249,27 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [payNotes, setPayNotes] = useState("");
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [submittingUpgrade, setSubmittingUpgrade] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>("monthly");
+
+  // Promote (Ad Boost / Spotlight) modal state
+  const [promoteTarget, setPromoteTarget] = useState<{
+    listingId: string;
+    listingTitle: string;
+    addonId: AddonId;
+  } | null>(null);
+  const [promoPayMethod, setPromoPayMethod] = useState(PAYMENT_ACCOUNTS[0].bankName);
+  const [promoRef, setPromoRef] = useState("");
+  const [promoReceiptUrl, setPromoReceiptUrl] = useState("");
+  const [promoNotes, setPromoNotes] = useState("");
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoSubmitting, setPromoSubmitting] = useState(false);
+  const [uploadingPromoReceipt, setUploadingPromoReceipt] = useState(false);
+  const [promoteSelectId, setPromoteSelectId] = useState("");
+
+  // Seller lead actions
+  const [leadActionId, setLeadActionId] = useState<string | null>(null);
+  const [counterLeadId, setCounterLeadId] = useState<string | null>(null);
+  const [counterAmount, setCounterAmount] = useState("");
 
   // Seller activation state
   const [bizNameInput, setBizNameInput] = useState("");
@@ -279,7 +335,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     setFDesc(item?.description || "");
     setFAttributes(item?.attributes || {});
     setFImages(item?.images || []);
-    setFVideoUrl(item?.videoUrl || "");
+    setFVideoUrl(PACKAGES[user.packageTier].videoAllowed ? item?.videoUrl || "" : "");
     setFormError(null);
     setEditorOpen(true);
   }
@@ -288,9 +344,12 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (!files.length) return;
-    const available = 6 - fImages.length;
+    const photoLimit = PACKAGES[user.packageTier].maxImages;
+    const available = photoLimit - fImages.length;
     if (available <= 0) {
-      showToast("Maximum 6 photos allowed per listing.");
+      showToast(
+        `Your ${PACKAGES[user.packageTier].name} package allows up to ${photoLimit} photo${photoLimit === 1 ? "" : "s"} per listing.`
+      );
       return;
     }
 
@@ -305,7 +364,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
         setFormError(json.error || "Photo upload failed.");
         return;
       }
-      setFImages((prev) => [...prev, ...json.urls].slice(0, 6));
+      setFImages((prev) => [...prev, ...json.urls].slice(0, photoLimit));
     } catch {
       setFormError("Photo upload failed.");
     } finally {
@@ -517,6 +576,12 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     }
   }
 
+  function openUpgrade(tier: PackageTier) {
+    setBillingCycle("monthly");
+    setUpgradeError(null);
+    setUpgradeTier(tier);
+  }
+
   async function handleRequestUpgrade(e: React.FormEvent) {
     e.preventDefault();
     if (!upgradeTier) return;
@@ -532,6 +597,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           packageTier: upgradeTier,
+          billingCycle,
           paymentMethod: payMethod,
           paymentReference: payRef,
           receiptUrl,
@@ -544,6 +610,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
         setPayRef("");
         setReceiptUrl("");
         setPayNotes("");
+        setBillingCycle("monthly");
         showToast(json.message || "Upgrade request submitted!");
         await loadOverview();
       } else {
@@ -554,10 +621,105 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     }
   }
 
+  function openPromote(listingId: string, listingTitle: string, addonId: AddonId) {
+    setPromoteTarget({ listingId, listingTitle, addonId });
+    setPromoPayMethod(PAYMENT_ACCOUNTS[0].bankName);
+    setPromoRef("");
+    setPromoReceiptUrl("");
+    setPromoNotes("");
+    setPromoError(null);
+  }
+
+  async function handlePromoReceiptUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("receipt", file);
+    setUploadingPromoReceipt(true);
+    setPromoError(null);
+    try {
+      const res = await fetch("/api/uploads", { method: "POST", body: fd });
+      const json = await res.json();
+      if (!res.ok) {
+        setPromoError(json.error || "Receipt upload failed.");
+        return;
+      }
+      setPromoReceiptUrl(json.receiptUrl);
+    } catch {
+      setPromoError("Receipt upload failed.");
+    } finally {
+      setUploadingPromoReceipt(false);
+    }
+  }
+
+  async function handleRequestAddon(e: React.FormEvent) {
+    e.preventDefault();
+    if (!promoteTarget) return;
+    if (!promoReceiptUrl) {
+      setPromoError("Please upload your payment receipt screenshot first.");
+      return;
+    }
+    setPromoSubmitting(true);
+    setPromoError(null);
+    try {
+      const res = await fetch("/api/account/addons", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          listingId: promoteTarget.listingId,
+          addonId: promoteTarget.addonId,
+          paymentMethod: promoPayMethod,
+          paymentReference: promoRef,
+          receiptUrl: promoReceiptUrl,
+          notes: promoNotes,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setPromoteTarget(null);
+        showToast(json.message || "Add-on order submitted!");
+        await loadOverview();
+      } else {
+        setPromoError(json.error || "Request failed.");
+      }
+    } finally {
+      setPromoSubmitting(false);
+    }
+  }
+
+  async function handleLeadAction(leadId: string, payload: Record<string, unknown>) {
+    setLeadActionId(leadId);
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json.error || "Could not update lead.");
+        return;
+      }
+      showToast(json.message || "Lead updated.");
+      setCounterLeadId(null);
+      setCounterAmount("");
+      await loadOverview();
+    } catch {
+      showToast("Network error while updating lead.");
+    } finally {
+      setLeadActionId(null);
+    }
+  }
+
   const pkg = PACKAGES[user.packageTier];
   const activeListingsCount =
     data?.myListings.filter((l) => l.status === "approved" || l.status === "pending").length ?? 0;
   const pkgDaysLeft = daysLeftUntil(user.packageExpiresAt);
+  const liveListings = data?.myListings.filter((l) => l.status === "approved") ?? [];
+  const selectedPromoteListing =
+    liveListings.find((listing) => listing.id === promoteSelectId) ?? liveListings[0];
+  const activePromoteAddon = promoteTarget ? getAddon(promoteTarget.addonId) ?? null : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6fa]">
@@ -587,7 +749,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               )}
               {user.packageStatus === "pending_upgrade" && user.requestedPackage && (
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#fff4e0] text-[#b54708]">
-                  Upgrade to {user.requestedPackage.toUpperCase()} pending approval
+                  {PACKAGES[user.requestedPackage].name} request pending
                 </span>
               )}
             </div>
@@ -826,7 +988,32 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                               </Link>
                             )}
 
+                            {(item.isBoosted || item.isSpotlight) && (
+                              <div className="flex flex-wrap gap-1.5 mt-1">
+                                {item.isBoosted && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#e8f6ef] text-[#0a6b49]">
+                                    Boosted
+                                  </span>
+                                )}
+                                {item.isSpotlight && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#fff4e0] text-[#b54708]">
+                                    Spotlight
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
                             <div className="mt-auto pt-3 flex flex-wrap gap-2">
+                              {item.status === "approved" && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPromote(item.id, item.title, "boost_7")}
+                                  className="inline-flex items-center justify-center gap-1.5 border border-[#e6e8ee] hover:border-[#0f8a5f] rounded-xl px-3 py-2 text-xs font-bold text-[#3b4863] cursor-pointer"
+                                >
+                                  <Megaphone className="w-3.5 h-3.5" />
+                                  Promote
+                                </button>
+                              )}
                               {item.status === "approved" && (
                                 <button
                                   type="button"
@@ -1058,16 +1245,16 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
             {tab === "contacted" && (
               <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6">
                 <h2 className="font-display text-xl font-bold text-[#0f1d36] mb-1">
-                  Unlocked Seller Contacts
+                  Contacted Sellers &amp; Offers
                 </h2>
                 <p className="text-sm text-[#6c7791] mb-5">
-                  Every seller number you reveal is saved here so you can easily follow up.
+                  Seller numbers you reveal and offers or inquiries you send are tracked here.
                 </p>
 
                 {!data?.contactedListings.length ? (
                   <div className="border border-dashed border-[#c5cad6] rounded-2xl p-10 text-center">
                     <p className="text-sm text-[#6c7791] mb-4">
-                      You haven&apos;t revealed any seller numbers yet.
+                      You haven&apos;t contacted any sellers yet.
                     </p>
                     <Link
                       href="/"
@@ -1079,13 +1266,22 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                 ) : (
                   <div className="divide-y divide-[#e6e8ee]">
                     {data.contactedListings.map((lead) => {
-                      const wa = toWhatsAppNumber(lead.phone);
+                      const wa = lead.phone ? toWhatsAppNumber(lead.phone) : "";
+                      const hasOffer = lead.actionType === "offer" && lead.offerAmount != null;
+                      const offerStatusClass =
+                        lead.offerStatus === "accepted"
+                          ? "bg-[#e8f6ef] text-[#0a6b49]"
+                          : lead.offerStatus === "rejected"
+                            ? "bg-[#fdecea] text-[#d92d20]"
+                            : lead.offerStatus === "countered"
+                              ? "bg-[#fff4e0] text-[#b54708]"
+                              : "bg-[#eef0f4] text-[#3b4863]";
                       return (
                         <div
                           key={lead.leadId}
                           className="py-4 flex flex-wrap items-center justify-between gap-4"
                         >
-                          <div>
+                          <div className="min-w-0">
                             <Link
                               href={`/listings/${lead.listingId}`}
                               className="font-bold text-[#0f1d36] hover:text-[#0f8a5f]"
@@ -1094,31 +1290,84 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                             </Link>
                             <p className="text-xs text-[#6c7791] mt-0.5">
                               Seller: <b className="text-[#3b4863]">{lead.sellerName}</b> ·{" "}
-                              {lead.city} · {formatRs(lead.price)} · Unlocked{" "}
+                              {lead.city} · {formatRs(lead.price)} · Updated{" "}
                               {timeAgo(lead.lastInteractionAt)}
                             </p>
+
+                            {hasOffer && (
+                              <div className="mt-2 flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold text-[#0f1d36]">
+                                  Your offer: {formatRs(lead.offerAmount)}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${offerStatusClass}`}
+                                >
+                                  {lead.offerStatus === "none" ? "pending" : lead.offerStatus}
+                                </span>
+                                {lead.offerStatus === "countered" && lead.counterAmount != null && (
+                                  <>
+                                    <span className="text-xs font-bold text-[#b54708]">
+                                      Counter offer: {formatRs(lead.counterAmount)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={leadActionId === lead.leadId}
+                                      onClick={() =>
+                                        handleLeadAction(lead.leadId, { action: "accept_counter" })
+                                      }
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                      Accept Counter
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            {lead.buyerNote && (
+                              <p className="text-xs text-[#3b4863] bg-[#f7f8fb] border border-[#e6e8ee] rounded-xl px-3 py-2 mt-2 max-w-xl">
+                                &ldquo;{lead.buyerNote}&rdquo;
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-3 py-1.5 rounded-xl bg-[#e8f6ef] text-[#0a6b49] font-bold text-sm">
-                              {lead.phone}
-                            </span>
-                            <a
-                              href={`tel:+${wa}`}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold"
-                            >
-                              <Phone className="w-3.5 h-3.5" />
-                              Call
-                            </a>
-                            <a
-                              href={`https://wa.me/${wa}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5 text-[#3fd69a]" />
-                              WhatsApp
-                            </a>
+                            {lead.phone ? (
+                              <>
+                                <span className="px-3 py-1.5 rounded-xl bg-[#e8f6ef] text-[#0a6b49] font-bold text-sm">
+                                  {lead.phone}
+                                </span>
+                                <a
+                                  href={`tel:+${wa}`}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  Call
+                                </a>
+                                <a
+                                  href={`https://wa.me/${wa}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 text-[#3fd69a]" />
+                                  WhatsApp
+                                </a>
+                              </>
+                            ) : (
+                              <>
+                                <span className="px-3 py-1.5 rounded-xl bg-[#f7f8fb] border border-dashed border-[#c5cad6] text-[#6c7791] font-bold text-sm tracking-wide">
+                                  {lead.maskedPhone}
+                                </span>
+                                <Link
+                                  href={`/listings/${lead.listingId}`}
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-xs font-bold"
+                                >
+                                  <Lock className="w-3.5 h-3.5" />
+                                  Reveal Number
+                                </Link>
+                              </>
+                            )}
                           </div>
                         </div>
                       );
@@ -1137,7 +1386,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                 </h2>
                 <p className="text-sm text-[#6c7791] mb-5">
                   Every buyer question, price offer and contact reveal on your listings appears
-                  here. You also get an email alert when a buyer sends an inquiry or offer.
+                  here. Accept, reject or counter offers and update lead status to stay organized.
                 </p>
 
                 {!data?.sellerLeads?.length ? (
@@ -1167,6 +1416,19 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                           : lead.actionType === "inquiry"
                             ? "bg-[#e8f6ef] text-[#0a6b49]"
                             : "bg-[#f4f6fa] text-[#3b4863]";
+                      const hasOffer = lead.actionType === "offer" && lead.offerAmount != null;
+                      const offerStatusClass =
+                        lead.offerStatus === "accepted"
+                          ? "bg-[#e8f6ef] text-[#0a6b49]"
+                          : lead.offerStatus === "rejected"
+                            ? "bg-[#fdecea] text-[#d92d20]"
+                            : lead.offerStatus === "countered"
+                              ? "bg-[#fff4e0] text-[#b54708]"
+                              : "bg-[#eef0f4] text-[#3b4863]";
+                      const canRespond =
+                        hasOffer &&
+                        lead.offerStatus !== "accepted" &&
+                        lead.offerStatus !== "rejected";
                       return (
                         <div
                           key={lead.id}
@@ -1179,10 +1441,23 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                               >
                                 {typeLabel}
                               </span>
-                              {lead.offerAmount != null && (
-                                <span className="text-sm font-extrabold text-[#0f1d36]">
-                                  Offer: {formatRs(lead.offerAmount)}
-                                </span>
+                              {hasOffer && (
+                                <>
+                                  <span className="text-sm font-extrabold text-[#0f1d36]">
+                                    Offer: {formatRs(lead.offerAmount)}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${offerStatusClass}`}
+                                  >
+                                    {lead.offerStatus === "none" ? "pending" : lead.offerStatus}
+                                  </span>
+                                  {lead.offerStatus === "countered" &&
+                                    lead.counterAmount != null && (
+                                      <span className="text-xs font-bold text-[#b54708]">
+                                        Counter: {formatRs(lead.counterAmount)}
+                                      </span>
+                                    )}
+                                </>
                               )}
                               <span className="text-xs text-[#6c7791]">
                                 {timeAgo(lead.lastInteractionAt)}
@@ -1204,23 +1479,123 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                               </p>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <a
-                              href={`tel:+${wa}`}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold"
-                            >
-                              <Phone className="w-3.5 h-3.5" />
-                              Call Buyer
-                            </a>
-                            <a
-                              href={`https://wa.me/${wa}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5 text-[#3fd69a]" />
-                              WhatsApp
-                            </a>
+                          <div className="flex flex-col items-start sm:items-end gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={`tel:+${wa}`}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                Call Buyer
+                              </a>
+                              <a
+                                href={`https://wa.me/${wa}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 text-[#3fd69a]" />
+                                WhatsApp
+                              </a>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={lead.leadStatus}
+                                disabled={leadActionId === lead.id}
+                                onChange={(e) =>
+                                  handleLeadAction(lead.id, {
+                                    action: "set_status",
+                                    leadStatus: e.target.value,
+                                  })
+                                }
+                                aria-label="Lead status"
+                                className="border border-[#e6e8ee] rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white outline-none focus:border-[#0f8a5f] disabled:opacity-50"
+                              >
+                                <option value="new">New lead</option>
+                                <option value="contacted">Contacted</option>
+                                <option value="closed">Closed</option>
+                              </select>
+
+                              {canRespond && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={leadActionId === lead.id}
+                                    onClick={() =>
+                                      handleLeadAction(lead.id, { action: "accept" })
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0f8a5f] hover:bg-[#0a6b49] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Accept
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={leadActionId === lead.id}
+                                    onClick={() =>
+                                      handleLeadAction(lead.id, { action: "reject" })
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    Reject
+                                  </button>
+                                  {counterLeadId === lead.id ? (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={counterAmount}
+                                        onChange={(e) => setCounterAmount(e.target.value)}
+                                        placeholder="Counter Rs"
+                                        className="w-28 border border-[#e6e8ee] rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#0f8a5f]"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          leadActionId === lead.id || !counterAmount.trim()
+                                        }
+                                        onClick={() =>
+                                          handleLeadAction(lead.id, {
+                                            action: "counter",
+                                            amount: Number(counterAmount),
+                                          })
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-[#0b1a33] text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                      >
+                                        Send
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCounterLeadId(null);
+                                          setCounterAmount("");
+                                        }}
+                                        className="px-2 py-1.5 text-[11px] font-bold text-[#6c7791] cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={leadActionId === lead.id}
+                                      onClick={() => {
+                                        setCounterLeadId(lead.id);
+                                        setCounterAmount(
+                                          lead.offerAmount ? String(lead.offerAmount) : ""
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#e6e8ee] hover:border-[#0f8a5f] text-[#3b4863] text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <RefreshCw className="w-3.5 h-3.5" />
+                                      Counter
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -1327,7 +1702,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                           )}
                           {user.packageStatus === "pending_upgrade" && user.requestedPackage && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#fff4e0] text-[#b54708]">
-                              {user.requestedPackage.toUpperCase()} request pending approval
+                              {PACKAGES[user.requestedPackage].name} request pending approval
                             </span>
                           )}
                         </div>
@@ -1341,7 +1716,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                       {user.packageTier !== "basic" && (
                         <button
                           type="button"
-                          onClick={() => setUpgradeTier(user.packageTier)}
+                          onClick={() => openUpgrade(user.packageTier)}
                           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold text-sm transition cursor-pointer"
                         >
                           <RefreshCw className="w-4 h-4" />
@@ -1379,6 +1754,11 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                                 </span>
                               )}
                             </div>
+                            {p.priceMonthly > 0 && (
+                              <p className="text-[11px] font-semibold -mt-2 opacity-70">
+                                or {p.annualLabel}/year (2 months free)
+                              </p>
+                            )}
                             <ul className="space-y-2 text-sm flex-1">
                               {p.features.map((f) => (
                                 <li key={f} className="flex items-start gap-2">
@@ -1394,7 +1774,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                             {!isCurrent && p.id !== "basic" && (
                               <button
                                 type="button"
-                                onClick={() => setUpgradeTier(p.id)}
+                                onClick={() => openUpgrade(p.id)}
                                 className="w-full py-3 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold text-sm cursor-pointer"
                               >
                                 Request Upgrade to {p.name}
@@ -1405,6 +1785,131 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                       })}
                     </div>
 
+                    <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <h3 className="font-bold text-base flex items-center gap-2 text-[#0f1d36]">
+                          <Megaphone className="w-4 h-4 text-[#0f8a5f]" />
+                          Ad Boost &amp; Spotlight Add-ons
+                        </h3>
+                        <span className="text-xs text-[#6c7791]">
+                          Optional promotion for any live listing
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6c7791] mb-4">
+                        Ad Boost pushes a listing to the top of search for 7 days. Spotlight adds
+                        it to the Homepage Spotlight carousel. Payment is verified by Admin like
+                        package upgrades.
+                      </p>
+
+                      {liveListings.length === 0 ? (
+                        <p className="text-sm text-[#6c7791]">
+                          You need at least one live approved listing to buy an add-on.
+                        </p>
+                      ) : (
+                        <div className="mb-4 max-w-md">
+                          <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                            Choose listing to promote
+                          </label>
+                          <select
+                            value={selectedPromoteListing?.id ?? ""}
+                            onChange={(e) => setPromoteSelectId(e.target.value)}
+                            className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                          >
+                            {liveListings.map((listing) => (
+                              <option key={listing.id} value={listing.id}>
+                                {listing.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="grid md:grid-cols-3 gap-4">
+                        {ADDONS.map((addon) => (
+                          <div
+                            key={addon.id}
+                            className="rounded-2xl border border-[#e6e8ee] bg-[#f7f8fb] p-4 flex flex-col gap-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <b className="text-sm text-[#0f1d36]">{addon.name}</b>
+                              <span className="font-display font-extrabold text-[#0f1d36]">
+                                {addon.priceLabel}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#6c7791] leading-relaxed flex-1">
+                              {addon.description}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={!selectedPromoteListing}
+                              onClick={() => {
+                                if (!selectedPromoteListing) {
+                                  showToast("You need at least one live approved listing to promote.");
+                                  return;
+                                }
+                                openPromote(
+                                  selectedPromoteListing.id,
+                                  selectedPromoteListing.title,
+                                  addon.id
+                                );
+                              }}
+                              className="w-full py-2.5 rounded-xl bg-[#0b1a33] hover:bg-[#13264a] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            >
+                              Promote Listing
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      {data?.addonOrders && data.addonOrders.length > 0 && (
+                        <div className="mt-5 pt-5 border-t border-[#e6e8ee]">
+                          <h4 className="font-bold text-sm text-[#0f1d36] mb-2">
+                            Add-on Purchase History
+                          </h4>
+                          <div className="divide-y divide-[#e6e8ee] text-sm">
+                            {data.addonOrders.map((order) => {
+                              const addon = getAddon(order.addonId);
+                              return (
+                                <div
+                                  key={order.id}
+                                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                                >
+                                  <div>
+                                    <b className="text-[#0f1d36]">
+                                      {addon?.name || order.addonId}
+                                    </b>
+                                    <span className="text-xs text-[#6c7791]">
+                                      {" "}
+                                      · {order.listingTitle}
+                                    </span>
+                                    <span className="block text-[11px] text-[#6c7791]">
+                                      {formatShortDate(order.createdAt)} ·{" "}
+                                      {order.paymentMethod || "-"} ·{" "}
+                                      {order.paymentReference || "no reference"}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <b className="text-[#0f1d36]">{formatRs(order.amount)}</b>
+                                    <span
+                                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase ${
+                                        order.status === "approved"
+                                          ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                          : order.status === "pending"
+                                            ? "bg-[#fff4e0] text-[#b54708]"
+                                            : "bg-[#fdecea] text-[#d92d20]"
+                                      }`}
+                                    >
+                                      {order.status}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     {data?.packageRequests && data.packageRequests.length > 0 && (
                       <div className="bg-white border border-[#e6e8ee] rounded-2xl p-6">
                         <h3 className="font-bold text-base mb-3">Package Upgrade Requests</h3>
@@ -1413,7 +1918,8 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                             <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                               <div>
                                 <span>
-                                  Requested <b className="uppercase">{r.requested_tier}</b>
+                                  Requested <b>{PACKAGES[r.requested_tier].name}</b> ·{" "}
+                                  {r.billing_cycle === "annual" ? "Annual" : "Monthly"}
                                   {r.payment_method ? ` via ${r.payment_method}` : ""}
                                   {r.payment_reference ? ` · TID: ${r.payment_reference}` : ""}
                                 </span>
@@ -1484,8 +1990,9 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                                       {formatShortDate(inv.createdAt)}
                                     </span>
                                   </td>
-                                  <td className="py-3 pr-3 capitalize font-semibold text-[#3b4863]">
-                                    {inv.packageTier}
+                                  <td className="py-3 pr-3 font-semibold text-[#3b4863]">
+                                    {PACKAGES[inv.packageTier].name} ·{" "}
+                                    {inv.billingCycle === "annual" ? "Annual" : "Monthly"}
                                   </td>
                                   <td className="py-3 pr-3 text-xs text-[#6c7791]">
                                     {formatShortDate(inv.periodStart)} -{" "}
@@ -1528,20 +2035,20 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               </div>
             )}
 
-            {/* LEAD ANALYTICS (PREMIUM) */}
+            {/* SELLER ANALYTICS (PRO SELLER & BUSINESS ELITE) */}
             {tab === "analytics" && user.role !== "buyer" && (
               <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6 sm:p-8">
-                {user.packageTier !== "premium" ? (
+                {user.packageTier === "basic" && user.role !== "admin" ? (
                   <div className="text-center py-8 max-w-md mx-auto">
                     <span className="w-12 h-12 rounded-2xl bg-[#fff4e0] text-[#b54708] grid place-items-center mx-auto mb-3">
                       <Lock className="w-6 h-6" />
                     </span>
                     <h2 className="font-display text-2xl font-extrabold text-[#0f1d36] mb-2">
-                      Lead Analytics is a Premium feature
+                      Views, Saves &amp; Lead Analytics is a Pro Seller feature
                     </h2>
                     <p className="text-sm text-[#6c7791] mb-5">
-                      Upgrade to the Premium package to track how many buyers revealed your phone
-                      number on each listing, plus get Homepage Spotlight placement.
+                      Upgrade to Pro Seller (Rs 500/month) or Business Elite to track listing
+                      views, saves, buyer reveals, inquiries and offers for every listing.
                     </p>
                     <button
                       type="button"
@@ -1549,7 +2056,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                       className="inline-flex items-center gap-2 bg-[#0b1a33] text-[#ffb627] font-bold px-5 py-3 rounded-xl text-sm cursor-pointer"
                     >
                       <Crown className="w-4 h-4" />
-                      View Premium Package
+                      View Plans
                     </button>
                   </div>
                 ) : (
@@ -1557,10 +2064,22 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     <div className="flex items-center gap-2 mb-5">
                       <Sparkles className="w-5 h-5 text-[#0f8a5f]" />
                       <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
-                        Seller Lead Analytics
+                        Seller Analytics
                       </h2>
                     </div>
-                    <div className="grid sm:grid-cols-2 gap-4 mb-6">
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+                      <div className="p-5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee]">
+                        <span className="text-xs font-bold text-[#6c7791] uppercase">Views</span>
+                        <b className="font-display text-3xl block mt-1">
+                          {data?.sellerAnalytics?.totalViews ?? 0}
+                        </b>
+                      </div>
+                      <div className="p-5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee]">
+                        <span className="text-xs font-bold text-[#6c7791] uppercase">Saves</span>
+                        <b className="font-display text-3xl block mt-1">
+                          {data?.sellerAnalytics?.totalSaves ?? 0}
+                        </b>
+                      </div>
                       <div className="p-5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee]">
                         <span className="text-xs font-bold text-[#6c7791] uppercase">
                           Interested Buyers
@@ -1570,25 +2089,62 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                         </b>
                       </div>
                       <div className="p-5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee]">
-                        <span className="text-xs font-bold text-[#6c7791] uppercase">
-                          Total Number Reveals
-                        </span>
+                        <span className="text-xs font-bold text-[#6c7791] uppercase">Reveals</span>
                         <b className="font-display text-3xl block mt-1">
                           {data?.sellerAnalytics?.totalReveals ?? 0}
                         </b>
                       </div>
+                      <div className="p-5 rounded-2xl bg-[#f7f8fb] border border-[#e6e8ee]">
+                        <span className="text-xs font-bold text-[#6c7791] uppercase">Offers</span>
+                        <b className="font-display text-3xl block mt-1">
+                          {data?.sellerAnalytics?.totalOffers ?? 0}
+                        </b>
+                      </div>
                     </div>
+
                     <h3 className="font-bold text-sm text-[#3b4863] mb-3">Breakdown by Listing</h3>
-                    <div className="divide-y divide-[#e6e8ee] text-sm">
-                      {data?.sellerAnalytics?.byListing.map((row) => (
-                        <div key={row.id} className="py-3 flex items-center justify-between">
-                          <span className="font-semibold text-[#0f1d36]">{row.title}</span>
-                          <span className="text-xs font-bold text-[#0a6b49] bg-[#e8f6ef] px-3 py-1 rounded-full">
-                            {row.leadsCount} buyer{row.leadsCount === 1 ? "" : "s"} ({row.revealsCount} reveals)
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                    {!data?.sellerAnalytics?.byListing.length ? (
+                      <p className="text-sm text-[#6c7791]">No listings to analyze yet.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[620px] text-left text-sm">
+                          <thead>
+                            <tr className="text-[11px] uppercase tracking-wider text-[#6c7791] border-b border-[#e6e8ee]">
+                              <th className="py-2.5 pr-3 font-bold">Listing</th>
+                              <th className="py-2.5 pr-3 font-bold">Views</th>
+                              <th className="py-2.5 pr-3 font-bold">Saves</th>
+                              <th className="py-2.5 pr-3 font-bold">Leads</th>
+                              <th className="py-2.5 pr-3 font-bold">Reveals</th>
+                              <th className="py-2.5 font-bold">Offers</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#e6e8ee]">
+                            {data.sellerAnalytics.byListing.map((row) => (
+                              <tr key={row.id}>
+                                <td className="py-3 pr-3 font-semibold text-[#0f1d36]">
+                                  {row.title}
+                                </td>
+                                <td className="py-3 pr-3 font-bold text-[#3b4863]">
+                                  {row.viewsCount}
+                                </td>
+                                <td className="py-3 pr-3 font-bold text-[#3b4863]">
+                                  {row.savesCount}
+                                </td>
+                                <td className="py-3 pr-3 font-bold text-[#0f1d36]">
+                                  {row.leadsCount}
+                                </td>
+                                <td className="py-3 pr-3 font-bold text-[#0f1d36]">
+                                  {row.revealsCount}
+                                </td>
+                                <td className="py-3 font-bold text-[#0f1d36]">
+                                  {row.offersCount}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1811,7 +2367,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               {/* Photos */}
               <div>
                 <label className="block text-xs font-bold text-[#3b4863] mb-1.5">
-                  Photos (up to 6, first image is cover)
+                  Photos (up to {PACKAGES[user.packageTier].maxImages}, first image is cover)
                 </label>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
                   {fImages.map((url, idx) => (
@@ -1835,7 +2391,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                       </button>
                     </div>
                   ))}
-                  {fImages.length < 6 && (
+                  {fImages.length < PACKAGES[user.packageTier].maxImages && (
                     <label className="aspect-square rounded-xl border-2 border-dashed border-[#c5cad6] hover:border-[#0f8a5f] flex flex-col items-center justify-center text-xs font-semibold text-[#6c7791] cursor-pointer bg-[#fafbfc]">
                       <ImagePlus className="w-5 h-5 mb-1" />
                       <span>{uploadingPhotos ? "Uploading…" : "Add"}</span>
@@ -1849,31 +2405,70 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     </label>
                   )}
                 </div>
+                {user.packageTier === "basic" && (
+                  <p className="text-[11px] text-[#6c7791] mt-1.5">
+                    Basic plan allows 1 photo per listing.{" "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditorOpen(false);
+                        setTab("packages");
+                      }}
+                      className="font-bold text-[#0f8a5f] hover:underline cursor-pointer"
+                    >
+                      Upgrade to Pro Seller
+                    </button>{" "}
+                    to add up to 6 photos and video.
+                  </p>
+                )}
               </div>
 
               {/* Product Video (Optional) */}
-              <div>
-                <label className="block text-xs font-bold text-[#3b4863] mb-1.5">
-                  Product Video (optional, paste YouTube link or upload MP4/WebM up to 25MB)
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    value={fVideoUrl}
-                    onChange={(e) => setFVideoUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=... or upload video"
-                    className="flex-1 min-w-[200px] border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none focus:border-[#0f8a5f]"
-                  />
-                  <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] cursor-pointer bg-[#fafbfc]">
-                    <span>{uploadingVideo ? "Uploading…" : "Upload Video"}</span>
-                    <input
-                      type="file"
-                      accept="video/mp4,video/webm"
-                      onChange={handleVideoUpload}
-                      className="hidden"
-                    />
+              {PACKAGES[user.packageTier].videoAllowed ? (
+                <div>
+                  <label className="block text-xs font-bold text-[#3b4863] mb-1.5">
+                    Product Video (optional, paste YouTube link or upload MP4/WebM up to 25MB)
                   </label>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      value={fVideoUrl}
+                      onChange={(e) => setFVideoUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=... or upload video"
+                      className="flex-1 min-w-[200px] border border-[#e6e8ee] rounded-xl px-3.5 py-2 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                    <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold text-[#0f1d36] cursor-pointer bg-[#fafbfc]">
+                      <span>{uploadingVideo ? "Uploading…" : "Upload Video"}</span>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm"
+                        onChange={handleVideoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-[#fff4e0]/60 border border-[#ffb627]/30 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold text-[#b54708]">
+                      Product video is a paid feature
+                    </p>
+                    <p className="text-[11px] text-[#6c7791] mt-0.5">
+                      Upgrade to Pro Seller or Business Elite to add a product video.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditorOpen(false);
+                      setTab("packages");
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#0b1a33] text-white text-xs font-bold cursor-pointer"
+                  >
+                    View Plans
+                  </button>
+                </div>
+              )}
 
               {formError && (
                 <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
@@ -1913,11 +2508,21 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               <div>
                 <h3 className="font-display text-2xl font-extrabold text-[#0f1d36]">
                   {upgradeTier === user.packageTier ? "Renew" : "Upgrade to"}{" "}
-                  {PACKAGES[upgradeTier].name} ({PACKAGES[upgradeTier].priceLabel}/mo)
+                  {PACKAGES[upgradeTier].name} (
+                  {billingCycle === "annual"
+                    ? `${PACKAGES[upgradeTier].annualLabel}/year`
+                    : `${PACKAGES[upgradeTier].priceLabel}/month`}
+                  )
                 </h3>
                 <p className="text-xs text-[#6c7791] mt-1">
-                  Transfer <b>{PACKAGES[upgradeTier].priceLabel}</b> to any of the official accounts
-                  below, then upload your payment receipt screenshot for Admin approval.
+                  Transfer{" "}
+                  <b>
+                    {billingCycle === "annual"
+                      ? PACKAGES[upgradeTier].annualLabel
+                      : PACKAGES[upgradeTier].priceLabel}
+                  </b>{" "}
+                  to any of the official accounts below, then upload your payment receipt
+                  screenshot for Admin approval.
                 </p>
               </div>
               <button
@@ -1932,10 +2537,32 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               </button>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2 p-1.5 bg-[#f7f8fb] border border-[#e6e8ee] rounded-2xl w-fit">
+              {(["monthly", "annual"] as BillingCycle[]).map((cycle) => (
+                <button
+                  key={cycle}
+                  type="button"
+                  onClick={() => setBillingCycle(cycle)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    billingCycle === cycle
+                      ? "bg-[#0b1a33] text-white"
+                      : "text-[#3b4863] hover:bg-white"
+                  }`}
+                >
+                  {cycle === "monthly"
+                    ? `Monthly - ${PACKAGES[upgradeTier].priceLabel}/month`
+                    : `Annual - ${PACKAGES[upgradeTier].annualLabel}/year (2 months free)`}
+                </button>
+              ))}
+            </div>
+
             {/* Official Payment Accounts */}
             <div>
               <label className="block text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f] mb-2">
-                1. Select Payment Account &amp; Transfer {PACKAGES[upgradeTier].priceLabel}
+                1. Select Payment Account &amp; Transfer{" "}
+                {billingCycle === "annual"
+                  ? PACKAGES[upgradeTier].annualLabel
+                  : PACKAGES[upgradeTier].priceLabel}
               </label>
               <div className="grid sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
                 {PAYMENT_ACCOUNTS.map((acc) => {
@@ -2100,6 +2727,205 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                   : upgradeTier === user.packageTier
                     ? "Submit Renewal Request"
                     : "Submit Upgrade Request"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* PROMOTE LISTING MODAL (AD BOOST / SPOTLIGHT ADD-ON) */}
+      {promoteTarget && activePromoteAddon && (
+        <div className="fixed inset-0 z-50 bg-[#0b1a33]/65 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleRequestAddon}
+            className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 my-auto shadow-2xl space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-2xl font-extrabold text-[#0f1d36]">
+                  Promote Listing
+                </h3>
+                <p className="text-xs text-[#6c7791] mt-1 line-clamp-2">
+                  {promoteTarget.listingTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPromoteTarget(null);
+                  setPromoError(null);
+                }}
+                className="p-2 rounded-xl hover:bg-[#f7f8fb] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f] mb-2">
+                1. Select Add-on *
+              </label>
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                {ADDONS.map((addon) => {
+                  const selected = promoteTarget.addonId === addon.id;
+                  return (
+                    <button
+                      key={addon.id}
+                      type="button"
+                      onClick={() =>
+                        setPromoteTarget({ ...promoteTarget, addonId: addon.id })
+                      }
+                      className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+                        selected
+                          ? "border-[#0f8a5f] bg-[#e8f6ef]"
+                          : "border-[#e6e8ee] bg-[#fafbfc] hover:border-[#c5cad6]"
+                      }`}
+                    >
+                      <b className="block text-xs font-extrabold text-[#0f1d36]">
+                        {addon.name}
+                      </b>
+                      <span className="block font-display text-lg font-extrabold text-[#0f1d36] mt-1">
+                        {addon.priceLabel}
+                      </span>
+                      <span className="block text-[11px] text-[#6c7791] mt-0.5 leading-relaxed">
+                        {addon.days} days ·{" "}
+                        {addon.type === "boost" ? "Top of search" : "Homepage Spotlight"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f] mb-2">
+                2. Select Payment Account &amp; Transfer {activePromoteAddon.priceLabel}
+              </label>
+              <div className="grid sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                {PAYMENT_ACCOUNTS.map((acc) => {
+                  const selected = promoPayMethod === acc.bankName;
+                  return (
+                    <div
+                      key={acc.id}
+                      onClick={() => setPromoPayMethod(acc.bankName)}
+                      className={`p-3 rounded-2xl border transition cursor-pointer ${
+                        selected
+                          ? "border-[#0f8a5f] bg-[#e8f6ef]"
+                          : "border-[#e6e8ee] bg-[#fafbfc] hover:border-[#c5cad6]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0f1d36]">
+                          <Landmark className="w-3.5 h-3.5 text-[#0f8a5f]" />
+                          {acc.bankName}
+                        </span>
+                        {selected && (
+                          <span className="text-[10px] font-bold bg-[#0f8a5f] text-white px-2 py-0.5 rounded-full">
+                            Selected
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#3b4863]">
+                        Title: <b>{acc.title}</b>
+                      </p>
+                      <p className="text-xs font-mono font-bold text-[#0f1d36] mt-0.5">
+                        Acc: {acc.accountNumber}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold uppercase tracking-wider text-[#0f8a5f] mb-2">
+                3. Upload Payment Receipt Screenshot *
+              </label>
+              {promoReceiptUrl ? (
+                <div className="flex items-center gap-4 p-3 rounded-2xl border border-[#0f8a5f] bg-[#e8f6ef]/60">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={promoReceiptUrl}
+                    alt="Payment receipt"
+                    className="w-16 h-16 object-cover rounded-xl border border-[#e6e8ee]"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-bold text-[#0a6b49]">Receipt uploaded</p>
+                    <button
+                      type="button"
+                      onClick={() => setPromoReceiptUrl("")}
+                      className="text-xs font-bold text-[#d92d20] hover:underline mt-1 cursor-pointer"
+                    >
+                      Remove &amp; upload another
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#c5cad6] hover:border-[#0f8a5f] rounded-2xl p-4 bg-[#fafbfc] cursor-pointer text-center">
+                  <Upload className="w-5 h-5 text-[#0f8a5f] mb-1" />
+                  <span className="text-xs font-bold text-[#0f1d36]">
+                    {uploadingPromoReceipt
+                      ? "Uploading receipt…"
+                      : "Click to upload payment screenshot (JPG, PNG, WebP)"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePromoReceiptUpload}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  Transaction / Reference ID (optional)
+                </label>
+                <input
+                  value={promoRef}
+                  onChange={(e) => setPromoRef(e.target.value)}
+                  placeholder="e.g. TID / TRX-981234"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  Notes (optional)
+                </label>
+                <input
+                  value={promoNotes}
+                  onChange={(e) => setPromoNotes(e.target.value)}
+                  placeholder="Any message for Admin…"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+            </div>
+
+            {promoError && (
+              <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                {promoError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPromoteTarget(null);
+                  setPromoError(null);
+                }}
+                className="px-4 py-2.5 rounded-xl border border-[#e6e8ee] text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={promoSubmitting || uploadingPromoReceipt}
+                className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+              >
+                {promoSubmitting ? "Submitting…" : "Submit Add-on Payment"}
               </button>
             </div>
           </form>

@@ -57,6 +57,13 @@ export function ListingCard({ listing, isSaved, onToggleSave }: ListingCardProps
             </span>
           ) : null}
 
+          {listing.isSpotlight && listing.packageTier !== "premium" && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide bg-[#0b1a33] text-[#ffb627] shadow-sm">
+              <Sparkles className="w-3 h-3" />
+              SPOTLIGHT
+            </span>
+          )}
+
           {listing.verified && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/95 text-[#0a6b49] shadow-sm">
               <Check className="w-3 h-3 stroke-[3]" />
@@ -80,6 +87,13 @@ export function ListingCard({ listing, isSaved, onToggleSave }: ListingCardProps
         >
           <Heart className={`w-4 h-4 ${isSaved ? "fill-[#e0245e]" : ""}`} />
         </button>
+
+        {/* Boosted pill */}
+        {listing.isBoosted && (
+          <span className="absolute bottom-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0f8a5f]/95 text-white backdrop-blur-xs">
+            Boosted
+          </span>
+        )}
 
         {/* Gallery / Video Badges */}
         {(listing.images.length > 1 || listing.videoUrl) && (

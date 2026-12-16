@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
 import type { RowDataPacket } from "mysql2/promise";
 import { dbExecute, dbQuery } from "@/lib/db";
+import { expireDuePackages } from "@/lib/packages";
 import type { PackageTier } from "@/lib/constants";
 
 export const SESSION_COOKIE_NAME = "fk_session";
@@ -124,6 +125,8 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!token) return null;
+
+    await expireDuePackages();
 
     const tokenHash = hashSessionToken(token);
     const rows = await dbQuery<UserRow[]>(

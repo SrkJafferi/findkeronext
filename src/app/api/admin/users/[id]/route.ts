@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
-import { PACKAGES, type PackageTier } from "@/lib/constants";
+import { PACKAGES, type BillingCycle, type PackageTier } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { createNotification } from "@/lib/notifications";
 import { applyPackagePurchase } from "@/lib/packages";
@@ -34,12 +34,13 @@ export async function PATCH(
       const reqRows = await dbQuery<
         (RowDataPacket & {
           requested_tier: PackageTier;
+          billing_cycle: BillingCycle;
           payment_method: string | null;
           payment_reference: string | null;
           status: string;
         })[]
       >(
-        "SELECT requested_tier, payment_method, payment_reference, status FROM package_requests WHERE id = ? AND user_id = ? LIMIT 1",
+        "SELECT requested_tier, billing_cycle, payment_method, payment_reference, status FROM package_requests WHERE id = ? AND user_id = ? LIMIT 1",
         [body.requestId, id]
       );
       const pkgReq = reqRows[0];
@@ -76,6 +77,7 @@ export async function PATCH(
         const purchase = await applyPackagePurchase({
           userId: id,
           tier,
+          billingCycle: pkgReq.billing_cycle === "annual" ? "annual" : "monthly",
           requestId: String(body.requestId),
           paymentMethod: pkgReq.payment_method,
           paymentReference: pkgReq.payment_reference,

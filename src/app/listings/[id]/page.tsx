@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { RowDataPacket } from "mysql2/promise";
 import { getCurrentUser } from "@/lib/auth";
+import { getActiveAd } from "@/lib/ads";
 import { cityToSlug, formatRs, getCategory } from "@/lib/constants";
 import { dbExecute, dbQuery } from "@/lib/db";
 import { getSellerProfile, queryApprovedListings, queryListingById } from "@/lib/listings";
@@ -88,22 +89,24 @@ export default async function ListingDetailPage({
     listing.viewsCount += 1;
   }
 
-  const [sameCity, sameCategory, reviewRows, sellerProfile, sellerListings] = await Promise.all([
-    queryApprovedListings({ category: listing.category, city: listing.city, limit: 8 }, user),
-    queryApprovedListings({ category: listing.category, limit: 8 }, user),
-    dbQuery<ReviewRow[]>(
-      `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment, r.created_at,
-              CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS verified_buyer
-       FROM listing_reviews r
-       LEFT JOIN contact_leads cl ON cl.listing_id = r.listing_id AND cl.buyer_id = r.user_id
-       WHERE r.listing_id = ?
-       ORDER BY r.created_at DESC
-       LIMIT 100`,
-      [id]
-    ),
-    getSellerProfile(listing.sellerId),
-    queryApprovedListings({ sellerId: listing.sellerId, limit: 8 }, user),
-  ]);
+  const [sameCity, sameCategory, reviewRows, sellerProfile, sellerListings, ad] =
+    await Promise.all([
+      queryApprovedListings({ category: listing.category, city: listing.city, limit: 8 }, user),
+      queryApprovedListings({ category: listing.category, limit: 8 }, user),
+      dbQuery<ReviewRow[]>(
+        `SELECT r.id, r.listing_id, r.user_id, r.reviewer_name, r.rating, r.comment, r.created_at,
+                CASE WHEN cl.id IS NOT NULL THEN 1 ELSE 0 END AS verified_buyer
+         FROM listing_reviews r
+         LEFT JOIN contact_leads cl ON cl.listing_id = r.listing_id AND cl.buyer_id = r.user_id
+         WHERE r.listing_id = ?
+         ORDER BY r.created_at DESC
+         LIMIT 100`,
+        [id]
+      ),
+      getSellerProfile(listing.sellerId),
+      queryApprovedListings({ sellerId: listing.sellerId, limit: 8 }, user),
+      getActiveAd("listing_detail"),
+    ]);
 
   const related: typeof sameCategory = [];
   const seenRelated = new Set<string>([listing.id]);
@@ -212,6 +215,7 @@ export default async function ListingDetailPage({
         sellerProfile={sellerProfile}
         initialReviews={initialReviews}
         user={user}
+        ad={ad}
       />
     </>
   );

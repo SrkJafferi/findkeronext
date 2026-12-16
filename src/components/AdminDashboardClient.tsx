@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   ListChecks,
   LogOut,
+  Megaphone,
   Package,
   Plus,
   Search,
@@ -24,7 +25,17 @@ import {
 import { FindKeroLogo } from "@/components/FindKeroLogo";
 import { NotificationBell } from "@/components/NotificationBell";
 import type { SessionUser } from "@/lib/auth";
-import { CATEGORIES, CITIES, formatRs, getCategory, timeAgo, type PackageTier } from "@/lib/constants";
+import {
+  AD_PLACEMENTS,
+  CATEGORIES,
+  CITIES,
+  PACKAGES,
+  formatRs,
+  getAddon,
+  getCategory,
+  timeAgo,
+  type PackageTier,
+} from "@/lib/constants";
 import type { PublicListing } from "@/lib/listings";
 
 interface AdminLead {
@@ -81,6 +92,7 @@ interface AdminPackageRequest {
   businessName: string | null;
   currentTier: string;
   requestedTier: PackageTier;
+  billingCycle: string;
   paymentMethod: string | null;
   paymentReference: string | null;
   receiptUrl: string | null;
@@ -105,12 +117,44 @@ interface AdminReport {
   resolvedAt: string | null;
 }
 
+interface AdminAd {
+  id: string;
+  title: string;
+  description: string | null;
+  ctaText: string | null;
+  linkUrl: string;
+  imageUrl: string | null;
+  placement: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+interface AdminAddonOrder {
+  id: string;
+  userId: string;
+  listingId: string;
+  listingTitle: string;
+  addonId: string;
+  amount: number;
+  paymentMethod: string | null;
+  paymentReference: string | null;
+  receiptUrl: string | null;
+  notes: string | null;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  userName: string;
+  userEmail: string;
+  businessName: string | null;
+}
+
 interface AdminOverview {
   listings: PublicListing[];
   leads: AdminLead[];
   users: AdminUserRow[];
   packageRequests: AdminPackageRequest[];
   reports: AdminReport[];
+  ads: AdminAd[];
+  addonOrders: AdminAddonOrder[];
 }
 
 interface PaletteItem {
@@ -126,13 +170,27 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"overview" | "leads" | "reports" | "listings" | "users">("overview");
+  const [view, setView] = useState<"overview" | "leads" | "reports" | "listings" | "users" | "ads">("overview");
   const [resolvingReportId, setResolvingReportId] = useState<string | null>(null);
+  const [resolvingAddonId, setResolvingAddonId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+
+  // Advertisement management modal state
+  const [adModalOpen, setAdModalOpen] = useState(false);
+  const [editingAdId, setEditingAdId] = useState<string | null>(null);
+  const [adTitle, setAdTitle] = useState("");
+  const [adDescription, setAdDescription] = useState("");
+  const [adCta, setAdCta] = useState("");
+  const [adLink, setAdLink] = useState("");
+  const [adImage, setAdImage] = useState("");
+  const [adPlacement, setAdPlacement] = useState<"home_footer" | "listing_detail">("home_footer");
+  const [adActive, setAdActive] = useState(true);
+  const [savingAd, setSavingAd] = useState(false);
+  const [adError, setAdError] = useState<string | null>(null);
 
   // Filters for listings
   const [statusFilter, setStatusFilter] = useState<"pending" | "approved" | "rejected" | "">("pending");
@@ -292,6 +350,98 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       }
     } finally {
       setResolvingReportId(null);
+    }
+  }
+
+  async function updateAddonOrder(id: string, requestAction: "approved" | "rejected") {
+    setResolvingAddonId(id);
+    try {
+      const res = await fetch(`/api/admin/addons/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestAction }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        showToast(json.message || "Add-on order updated");
+        await loadData();
+      } else {
+        showToast(json.error || "Could not update add-on order");
+      }
+    } finally {
+      setResolvingAddonId(null);
+    }
+  }
+
+  function openAdModal(ad: AdminAd | null) {
+    setEditingAdId(ad ? ad.id : null);
+    setAdTitle(ad?.title || "");
+    setAdDescription(ad?.description || "");
+    setAdCta(ad?.ctaText || "");
+    setAdLink(ad?.linkUrl || "");
+    setAdImage(ad?.imageUrl || "");
+    setAdPlacement(ad?.placement === "listing_detail" ? "listing_detail" : "home_footer");
+    setAdActive(ad ? ad.isActive : true);
+    setAdError(null);
+    setAdModalOpen(true);
+  }
+
+  async function saveAd(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingAd(true);
+    setAdError(null);
+    try {
+      const payload = {
+        title: adTitle,
+        description: adDescription,
+        ctaText: adCta,
+        linkUrl: adLink,
+        imageUrl: adImage,
+        placement: adPlacement,
+        isActive: adActive,
+      };
+      const res = await fetch(editingAdId ? `/api/admin/ads/${editingAdId}` : "/api/admin/ads", {
+        method: editingAdId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setAdError(json.error || "Could not save advertisement.");
+        return;
+      }
+      setAdModalOpen(false);
+      showToast(editingAdId ? "Advertisement updated." : "Advertisement created.");
+      await loadData();
+    } catch {
+      setAdError("Network error while saving advertisement.");
+    } finally {
+      setSavingAd(false);
+    }
+  }
+
+  async function toggleAdActive(ad: AdminAd) {
+    const res = await fetch(`/api/admin/ads/${ad.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive: !ad.isActive }),
+    });
+    if (res.ok) {
+      showToast(ad.isActive ? "Advertisement paused." : "Advertisement activated.");
+      await loadData();
+    } else {
+      showToast("Could not update advertisement.");
+    }
+  }
+
+  async function deleteAd(id: string) {
+    if (!confirm("Delete this advertisement?")) return;
+    const res = await fetch(`/api/admin/ads/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      showToast("Advertisement deleted.");
+      await loadData();
+    } else {
+      showToast("Could not delete advertisement.");
     }
   }
 
@@ -489,6 +639,10 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     () => (data?.reports ?? []).filter((r) => r.status === "open").length,
     [data]
   );
+  const pendingAddonCount = useMemo(
+    () => (data?.addonOrders ?? []).filter((o) => o.status === "pending").length,
+    [data]
+  );
   const sampleCount = useMemo(
     () => (data?.listings ?? []).filter((l) => l.isSample).length,
     [data]
@@ -614,6 +768,17 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       action: () => {
         setPaletteOpen(false);
         router.push("/");
+      },
+    },
+    {
+      id: "qa-ads",
+      group: "Quick actions",
+      title: "Advertisements",
+      subtitle: "Manage homepage and listing page ad spaces",
+      icon: <Megaphone className="w-4 h-4" />,
+      action: () => {
+        setPaletteOpen(false);
+        setView("ads");
       },
     },
   ];
@@ -742,7 +907,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   }
 
   const paletteLimits: Record<string, number> = {
-    "Quick actions": 6,
+    "Quick actions": 8,
     Listings: 8,
     Users: 8,
     "Buyer Leads": 6,
@@ -866,6 +1031,24 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
 
         <button
           type="button"
+          onClick={() => setView("ads")}
+          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+            view === "ads"
+              ? "bg-[#3fd69a]/15 text-[#3fd69a]"
+              : "text-white/75 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Megaphone className="w-4 h-4" />
+          Advertisements
+          {(data?.ads ?? []).filter((ad) => ad.isActive).length > 0 && (
+            <span className="ml-auto text-[10px] font-bold text-white/45">
+              {(data?.ads ?? []).filter((ad) => ad.isActive).length} live
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setView("users")}
           className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "users"
@@ -875,9 +1058,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         >
           <Users className="w-4 h-4" />
           Users &amp; Packages
-          {pendingPkgCount > 0 && (
+          {(pendingPkgCount + pendingAddonCount) > 0 && (
             <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
-              {pendingPkgCount}
+              {pendingPkgCount + pendingAddonCount}
             </span>
           )}
         </button>
@@ -934,7 +1117,9 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                       ? "Listings"
                       : view === "reports"
                         ? "Reported Listings"
-                        : "Users & Packages"}
+                        : view === "ads"
+                          ? "Advertisements"
+                          : "Users & Packages"}
               </b>
             </div>
           </div>
@@ -1633,6 +1818,100 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
             )}
 
             {/* USERS & PACKAGES */}
+            {/* ADVERTISEMENTS */}
+            {view === "ads" && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#0f1d36]">
+                      Advertisements
+                    </h1>
+                    <p className="text-sm text-[#6c7791]">
+                      Manage ad spaces shown above the homepage footer and below the listing
+                      detail header.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openAdModal(null)}
+                    className="inline-flex items-center gap-2 bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold px-4 py-2.5 rounded-xl text-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    New Advertisement
+                  </button>
+                </div>
+
+                {!data.ads.length ? (
+                  <div className="bg-white border border-dashed border-[#c5cad6] rounded-2xl p-12 text-center text-sm text-[#6c7791]">
+                    No advertisements yet. Create one for the homepage footer or listing detail
+                    header slot.
+                  </div>
+                ) : (
+                  <div className="grid lg:grid-cols-2 gap-4">
+                    {data.ads.map((ad) => (
+                      <div
+                        key={ad.id}
+                        className="bg-white border border-[#e6e8ee] rounded-2xl p-5 flex flex-col gap-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-[#f4f6fa] text-[#3b4863]">
+                              {AD_PLACEMENTS.find((item) => item.id === ad.placement)?.label ||
+                                ad.placement}
+                            </span>
+                            <h3 className="font-bold text-[#0f1d36] mt-1.5">{ad.title}</h3>
+                            {ad.description && (
+                              <p className="text-xs text-[#6c7791] mt-1 leading-relaxed">
+                                {ad.description}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full shrink-0 ${
+                              ad.isActive
+                                ? "bg-[#e8f6ef] text-[#0a6b49]"
+                                : "bg-[#fdecea] text-[#d92d20]"
+                            }`}
+                          >
+                            {ad.isActive ? "Active" : "Paused"}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#6c7791]">
+                          CTA: <b className="text-[#3b4863]">{ad.ctaText || "Learn More"}</b> ·
+                          Link: <span className="text-[#0f8a5f] break-all">{ad.linkUrl}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-auto pt-2 border-t border-[#e6e8ee]">
+                          <button
+                            type="button"
+                            onClick={() => openAdModal(ad)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#c5cad6] text-xs font-bold cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleAdActive(ad)}
+                            className="px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#0f8a5f] text-xs font-bold cursor-pointer"
+                          >
+                            {ad.isActive ? "Pause" : "Activate"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteAd(ad.id)}
+                            className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#e6e8ee] hover:border-[#d92d20] text-[#d92d20] text-xs font-bold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {view === "users" && (
               <div className="space-y-6">
                 <div>
@@ -1640,7 +1919,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                     Users &amp; Seller Packages
                   </h1>
                   <p className="text-sm text-[#6c7791]">
-                    Approve Basic, Featured, and Premium upgrades and manage verified sellers.
+                    Approve plan upgrades and add-on orders, and manage verified sellers.
                   </p>
                 </div>
 
@@ -1667,8 +1946,13 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                                 ({req.userEmail} · {req.userPhone})
                               </span>
                               <p className="text-xs text-[#3b4863] mt-0.5">
-                                Upgrade: <b className="uppercase">{req.currentTier}</b> →{" "}
-                                <b className="uppercase text-[#0f8a5f]">{req.requestedTier}</b>
+                                Upgrade:{" "}
+                                <b>{PACKAGES[req.currentTier as PackageTier]?.name || req.currentTier}</b>{" "}
+                                →{" "}
+                                <b className="text-[#0f8a5f]">
+                                  {PACKAGES[req.requestedTier].name} (
+                                  {req.billingCycle === "annual" ? "Annual" : "Monthly"})
+                                </b>
                                 {req.paymentMethod ? ` · via ${req.paymentMethod}` : ""}
                                 {req.paymentReference ? ` · Ref: ${req.paymentReference}` : ""}
                                 {req.notes ? ` · "${req.notes}"` : ""}
@@ -1696,7 +1980,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                                 }
                                 className="px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold cursor-pointer"
                               >
-                                Approve {req.requestedTier.toUpperCase()}
+                                Approve {PACKAGES[req.requestedTier].name}
                               </button>
                               <button
                                 type="button"
@@ -1713,6 +1997,73 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                             </div>
                           </div>
                         ))}
+                    </div>
+                  </div>
+                )}
+
+                {data.addonOrders.filter((o) => o.status === "pending").length > 0 && (
+                  <div className="bg-white border border-[#ffb627] rounded-2xl p-6">
+                    <h2 className="font-bold text-base text-[#0f1d36] mb-3 flex items-center gap-2">
+                      <Megaphone className="w-4 h-4 text-[#b54708]" />
+                      Pending Add-on Orders
+                    </h2>
+                    <div className="divide-y divide-[#e6e8ee] text-sm">
+                      {data.addonOrders
+                        .filter((order) => order.status === "pending")
+                        .map((order) => {
+                          const addon = getAddon(order.addonId);
+                          return (
+                            <div
+                              key={order.id}
+                              className="py-3 flex flex-wrap items-center justify-between gap-4"
+                            >
+                              <div>
+                                <b className="text-[#0f1d36]">
+                                  {order.businessName || order.userName}
+                                </b>
+                                <span className="text-xs text-[#6c7791]">
+                                  {" "}
+                                  ({order.userEmail})
+                                </span>
+                                <p className="text-xs text-[#3b4863] mt-0.5">
+                                  {addon?.name || order.addonId} (
+                                  {addon?.priceLabel || formatRs(order.amount)}) for{" "}
+                                  <b>{order.listingTitle}</b>
+                                  {order.paymentMethod ? ` · via ${order.paymentMethod}` : ""}
+                                  {order.paymentReference ? ` · Ref: ${order.paymentReference}` : ""}
+                                  {order.notes ? ` · "${order.notes}"` : ""}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {order.receiptUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setReceiptPreviewUrl(order.receiptUrl)}
+                                    className="px-3 py-2 rounded-xl border border-[#0f8a5f] text-[#0f8a5f] hover:bg-[#e8f6ef] text-xs font-bold cursor-pointer"
+                                  >
+                                    View Receipt
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={resolvingAddonId === order.id}
+                                  onClick={() => updateAddonOrder(order.id, "approved")}
+                                  className="px-3.5 py-2 rounded-xl bg-[#0f8a5f] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                >
+                                  Approve Add-on
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={resolvingAddonId === order.id}
+                                  onClick={() => updateAddonOrder(order.id, "rejected")}
+                                  className="px-3.5 py-2 rounded-xl border border-[#e6e8ee] text-[#d92d20] text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                     </div>
                   </div>
                 )}
@@ -1754,8 +2105,8 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                               className="border border-[#e6e8ee] rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white"
                             >
                               <option value="basic">Basic (Free)</option>
-                              <option value="featured">Featured (Rs 1,499)</option>
-                              <option value="premium">Premium (Rs 3,999)</option>
+                              <option value="featured">Pro Seller (Rs 500)</option>
+                              <option value="premium">Business Elite (Rs 1,500)</option>
                             </select>
                           </td>
                           <td className="py-3.5 px-4">
@@ -2195,6 +2546,149 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                 className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
               >
                 {savingConfig ? "Saving…" : "Save All Settings"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ADVERTISEMENT EDITOR MODAL */}
+      {adModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#0b1a33]/65 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={saveAd}
+            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 my-auto shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-2xl font-extrabold text-[#0f1d36]">
+                {editingAdId ? "Edit Advertisement" : "New Advertisement"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAdModalOpen(false)}
+                className="p-2 rounded-xl hover:bg-[#f7f8fb] cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#3b4863] mb-1">Title *</label>
+              <input
+                required
+                maxLength={160}
+                value={adTitle}
+                onChange={(e) => setAdTitle(e.target.value)}
+                placeholder="e.g. Grow your business with FindKero"
+                className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                Description (optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={400}
+                value={adDescription}
+                onChange={(e) => setAdDescription(e.target.value)}
+                placeholder="Short supporting line shown under the title"
+                className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+              />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  Placement *
+                </label>
+                <select
+                  value={adPlacement}
+                  onChange={(e) =>
+                    setAdPlacement(e.target.value as "home_footer" | "listing_detail")
+                  }
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                >
+                  {AD_PLACEMENTS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                  CTA Button Text
+                </label>
+                <input
+                  maxLength={60}
+                  value={adCta}
+                  onChange={(e) => setAdCta(e.target.value)}
+                  placeholder="e.g. View Packages"
+                  className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#3b4863] mb-1">Link URL *</label>
+              <input
+                required
+                maxLength={500}
+                value={adLink}
+                onChange={(e) => setAdLink(e.target.value)}
+                placeholder="/#packages or https://example.com"
+                className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                Image URL (optional)
+              </label>
+              <input
+                maxLength={500}
+                value={adImage}
+                onChange={(e) => setAdImage(e.target.value)}
+                placeholder="/api/uploads/logos/... or https://..."
+                className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={adActive}
+                onChange={(e) => setAdActive(e.target.checked)}
+                className="w-4 h-4 accent-[#0f8a5f]"
+              />
+              <span className="text-sm font-semibold text-[#3b4863]">
+                Active (show this advertisement on the site)
+              </span>
+            </label>
+
+            {adError && (
+              <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                {adError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setAdModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl border border-[#e6e8ee] text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAd}
+                className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+              >
+                {savingAd ? "Saving…" : editingAdId ? "Save Changes" : "Create Advertisement"}
               </button>
             </div>
           </form>

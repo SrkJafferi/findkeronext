@@ -1,5 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { dbQuery } from "@/lib/db";
+import { expireDuePackages } from "@/lib/packages";
 
 export function slugifyStore(input: string): string {
   return (
@@ -46,6 +47,7 @@ export interface PublicStore {
 }
 
 export async function getPublicStoreBySlug(slug: string): Promise<PublicStore | null> {
+  await expireDuePackages();
   const normalized = slug.trim().toLowerCase();
   if (!normalized) return null;
   const rows = await dbQuery<

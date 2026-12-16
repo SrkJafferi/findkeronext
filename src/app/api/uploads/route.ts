@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { PACKAGES } from "@/lib/constants";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 import {
   saveListingImage,
@@ -23,6 +24,8 @@ export async function POST(req: Request) {
       return tooManyRequests(limit.retryAfterSeconds, "Too many uploads. Please try again later.");
     }
 
+    const pkg = PACKAGES[user.packageTier];
+
     const formData = await req.formData();
     const logoFile = formData.get("logo");
     if (logoFile instanceof File) {
@@ -38,6 +41,15 @@ export async function POST(req: Request) {
 
     const videoFile = formData.get("video");
     if (videoFile instanceof File) {
+      if (!pkg.videoAllowed) {
+        return NextResponse.json(
+          {
+            error:
+              "Video upload is available on Pro Seller and Business Elite packages. Upgrade your package to add a product video.",
+          },
+          { status: 403 }
+        );
+      }
       const videoUrl = await saveListingVideo(videoFile);
       return NextResponse.json({ videoUrl }, { status: 201 });
     }
@@ -46,8 +58,13 @@ export async function POST(req: Request) {
     if (files.length === 0) {
       return NextResponse.json({ error: "No media files received." }, { status: 400 });
     }
-    if (files.length > 6) {
-      return NextResponse.json({ error: "Maximum 6 photos allowed at once." }, { status: 400 });
+    if (files.length > pkg.maxImages) {
+      return NextResponse.json(
+        {
+          error: `Your ${pkg.name} package allows up to ${pkg.maxImages} photo${pkg.maxImages === 1 ? "" : "s"} per listing.`,
+        },
+        { status: 400 }
+      );
     }
 
     const urls: string[] = [];

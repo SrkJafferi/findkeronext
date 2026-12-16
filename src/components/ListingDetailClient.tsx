@@ -34,12 +34,15 @@ import {
   Store,
   X,
 } from "lucide-react";
+import { AdBanner } from "@/components/AdBanner";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { ListingCard } from "@/components/ListingCard";
 import { Navbar } from "@/components/Navbar";
+import type { ActiveAd } from "@/lib/ads";
 import type { SessionUser } from "@/lib/auth";
 import { getCategoryAttributes } from "@/lib/attributes";
 import {
+  PACKAGES,
   REPORT_REASONS,
   cityToSlug,
   formatRs,
@@ -57,6 +60,7 @@ interface ListingDetailClientProps {
   sellerProfile: SellerProfile | null;
   initialReviews: ListingReview[];
   user: SessionUser | null;
+  ad?: ActiveAd | null;
 }
 
 function getYouTubeEmbedUrl(url: string): string | null {
@@ -86,6 +90,7 @@ export function ListingDetailClient({
   sellerProfile,
   initialReviews,
   user,
+  ad = null,
 }: ListingDetailClientProps) {
   const router = useRouter();
   const cat = getCategory(listing.category);
@@ -527,6 +532,12 @@ export function ListingDetailClient({
           </div>
         </div>
 
+        {ad && (
+          <div className="mb-6">
+            <AdBanner ad={ad} />
+          </div>
+        )}
+
         <div className="grid lg:grid-cols-[1.35fr_0.9fr] gap-8 items-start">
           {/* LEFT: Gallery + Video + Details + Reviews */}
           <div className="space-y-6">
@@ -623,6 +634,17 @@ export function ListingDetailClient({
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#ffb627] text-[#0b1a33] shadow">
                       <Sparkles className="w-3.5 h-3.5" />
                       FEATURED
+                    </span>
+                  )}
+                  {listing.isSpotlight && listing.packageTier !== "premium" && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-[#ffb627] text-[#0b1a33] shadow">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      SPOTLIGHT
+                    </span>
+                  )}
+                  {listing.isBoosted && (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white/95 text-[#0f1d36] shadow">
+                      Boosted
                     </span>
                   )}
                   {listing.verified && (
@@ -982,8 +1004,9 @@ export function ListingDetailClient({
                         <ShieldCheck className="w-4 h-4 text-[#0f8a5f] shrink-0" />
                       )}
                     </div>
-                    <p className="text-xs text-[#6c7791] capitalize">
-                      {listing.packageTier} Seller · {sellerProfile?.city || listing.city}
+                    <p className="text-xs text-[#6c7791]">
+                      {PACKAGES[listing.packageTier]?.name || listing.packageTier} plan ·{" "}
+                      {sellerProfile?.city || listing.city}
                     </p>
                   </div>
                 </div>

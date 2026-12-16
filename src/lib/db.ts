@@ -1267,7 +1267,7 @@ const MIGRATIONS: Migration[] = [
         );
       }
 
-      const prices: Record<string, number> = { featured: 1499, premium: 3999 };
+      const prices: Record<string, number> = { featured: 500, premium: 1500 };
       const [paidSellers] = await conn.query<
         (RowDataPacket & {
           id: string;
@@ -1316,6 +1316,132 @@ const MIGRATIONS: Migration[] = [
             ]
           );
         }
+      }
+    },
+  },
+  {
+    id: "010_packages_addons_ads_core_flows",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS boost_until DATETIME NULL AFTER verified"
+      );
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS spotlight_until DATETIME NULL AFTER boost_until"
+      );
+      await conn.query(
+        "ALTER TABLE package_requests ADD COLUMN IF NOT EXISTS billing_cycle ENUM('monthly','annual') NOT NULL DEFAULT 'monthly' AFTER requested_tier"
+      );
+      await conn.query(
+        "ALTER TABLE package_invoices ADD COLUMN IF NOT EXISTS billing_cycle ENUM('monthly','annual') NOT NULL DEFAULT 'monthly' AFTER package_tier"
+      );
+      await conn.query(
+        "ALTER TABLE contact_leads ADD COLUMN IF NOT EXISTS offer_status ENUM('none','pending','accepted','rejected','countered') NOT NULL DEFAULT 'none' AFTER offer_amount"
+      );
+      await conn.query(
+        "ALTER TABLE contact_leads ADD COLUMN IF NOT EXISTS counter_amount BIGINT NULL AFTER offer_status"
+      );
+      await conn.query(
+        "ALTER TABLE contact_leads ADD COLUMN IF NOT EXISTS offer_responded_at DATETIME NULL AFTER counter_amount"
+      );
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS addon_orders (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          user_id CHAR(36) NOT NULL,
+          listing_id CHAR(36) NOT NULL,
+          addon_id VARCHAR(40) NOT NULL,
+          amount BIGINT NOT NULL DEFAULT 0,
+          payment_method VARCHAR(60) NULL,
+          payment_reference VARCHAR(160) NULL,
+          receipt_url VARCHAR(500) NULL,
+          notes VARCHAR(400) NULL,
+          status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          reviewed_at DATETIME NULL,
+          INDEX idx_addon_status (status, created_at),
+          INDEX idx_addon_user (user_id, created_at),
+          CONSTRAINT fk_addon_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_addon_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS advertisements (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          title VARCHAR(160) NOT NULL,
+          description VARCHAR(400) NULL,
+          cta_text VARCHAR(60) NULL,
+          link_url VARCHAR(500) NOT NULL,
+          image_url VARCHAR(500) NULL,
+          placement ENUM('home_footer','listing_detail') NOT NULL,
+          is_active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_ads_slot (placement, is_active, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      // Align seeded invoices with the new affordable plan prices
+      await conn.query(
+        "UPDATE package_invoices SET amount = CASE package_tier WHEN 'featured' THEN 500 WHEN 'premium' THEN 1500 ELSE amount END WHERE payment_method = 'Seed / Bank Transfer'"
+      );
+
+      // Move demo seller with many listings from Basic to Pro Seller
+      const [demoSeller] = await conn.query<
+        (RowDataPacket & { id: string; package_tier: string })[]
+      >("SELECT id, package_tier FROM users WHERE email = 'seller.basic@findkero.com' LIMIT 1");
+      if (demoSeller[0] && demoSeller[0].package_tier === "basic") {
+        const sellerId = demoSeller[0].id;
+        const start = new Date(Date.now() - 5 * 86400000);
+        const end = new Date(start.getTime() + 30 * 86400000);
+        await conn.query(
+          "UPDATE users SET package_tier = 'featured', package_status = 'active', requested_package = NULL, package_started_at = ?, package_expires_at = ?, verified = 1 WHERE id = ?",
+          [start, end, sellerId]
+        );
+        await conn.query(
+          "UPDATE listings SET package_tier = 'featured', verified = 1 WHERE seller_id = ?",
+          [sellerId]
+        );
+        const [existingInv] = await conn.query<RowDataPacket[]>(
+          "SELECT id FROM package_invoices WHERE user_id = ? LIMIT 1",
+          [sellerId]
+        );
+        if (existingInv.length === 0) {
+          const year = new Date().getFullYear();
+          const [cntRows] = await conn.query<(RowDataPacket & { cnt: number })[]>(
+            "SELECT COUNT(*) AS cnt FROM package_invoices"
+          );
+          let seq = Number(cntRows[0]?.cnt ?? 0) + 1;
+          let invoiceNo = `FK-${year}-${String(seq).padStart(4, "0")}`;
+          for (;;) {
+            const [dup] = await conn.query<RowDataPacket[]>(
+              "SELECT id FROM package_invoices WHERE invoice_no = ? LIMIT 1",
+              [invoiceNo]
+            );
+            if (dup.length === 0) break;
+            seq += 1;
+            invoiceNo = `FK-${year}-${String(seq).padStart(4, "0")}`;
+          }
+          await conn.query(
+            `INSERT INTO package_invoices
+              (id, invoice_no, user_id, package_tier, billing_cycle, amount, payment_method, period_start, period_end, status)
+             VALUES (?, ?, ?, 'featured', 'monthly', 500, 'Seed / Bank Transfer', ?, ?, 'paid')`,
+            [crypto.randomUUID(), invoiceNo, sellerId, start, end]
+          );
+        }
+      }
+
+      const [adCount] = await conn.query<(RowDataPacket & { cnt: number })[]>(
+        "SELECT COUNT(*) AS cnt FROM advertisements"
+      );
+      if (Number(adCount[0]?.cnt ?? 0) === 0) {
+        await conn.query(
+          `INSERT INTO advertisements (id, title, description, cta_text, link_url, placement, is_active)
+           VALUES
+             (?, 'Grow your business with FindKero Pro Seller', 'Post up to 10 ads with photos, video and priority ranking for just Rs 500/month.', 'View Packages', '/#packages', 'home_footer', 1),
+             (?, 'Promote your listing on FindKero', 'Use Ad Boost or Spotlight add-ons to reach more buyers from Rs 500.', 'Promote Now', '/account?tab=packages', 'listing_detail', 1)`,
+          [crypto.randomUUID(), crypto.randomUUID()]
+        );
       }
     },
   },

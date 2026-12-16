@@ -14,7 +14,7 @@ import {
 import { Navbar } from "@/components/Navbar";
 import { StoreListings } from "@/components/StoreListings";
 import { getCurrentUser } from "@/lib/auth";
-import { cityToSlug, getCategory } from "@/lib/constants";
+import { cityToSlug, getCategory, PACKAGES, type PackageTier } from "@/lib/constants";
 import { queryApprovedListings } from "@/lib/listings";
 import { getPublicStoreBySlug } from "@/lib/store";
 
@@ -168,8 +168,8 @@ export default async function StorePage({ params }: { params: Params }) {
                     Verified Seller
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-[#ffb627]/15 border border-[#ffb627]/30 text-[#ffb627] capitalize">
-                  {store.packageTier} Seller
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-[#ffb627]/15 border border-[#ffb627]/30 text-[#ffb627]">
+                  {PACKAGES[store.packageTier as PackageTier]?.name || store.packageTier} plan
                 </span>
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white/10 border border-white/15">
                   <MapPin className="w-3.5 h-3.5 text-[#3fd69a]" />

@@ -90,6 +90,7 @@ export async function POST(req: Request) {
       return tooManyRequests(limit.retryAfterSeconds, "You are creating listings too quickly.");
     }
 
+    const pkg = PACKAGES[user.packageTier];
     const body = await req.json();
     const title = String(body.title ?? "").trim().slice(0, 140);
     const category = String(body.category ?? "").trim();
@@ -111,9 +112,18 @@ export async function POST(req: Request) {
               typeof u === "string" &&
               (u.startsWith("/api/uploads/listings/") || u.startsWith("/demo-products/"))
           )
-          .slice(0, 6)
+          .slice(0, pkg.maxImages)
       : [];
     const rawVideoUrl = typeof body.videoUrl === "string" ? body.videoUrl.trim().slice(0, 500) : "";
+    if (rawVideoUrl && !pkg.videoAllowed) {
+      return NextResponse.json(
+        {
+          error:
+            "Video upload is available on Pro Seller and Business Elite packages. Upgrade your package to add a product video.",
+        },
+        { status: 403 }
+      );
+    }
     const videoUrl =
       rawVideoUrl &&
       (rawVideoUrl.startsWith("/api/uploads/videos/") || /^https?:\/\//i.test(rawVideoUrl))
@@ -135,7 +145,6 @@ export async function POST(req: Request) {
     }
 
     // Enforce Seller Package Listing Quota (unless admin)
-    const pkg = PACKAGES[user.packageTier];
     if (user.role !== "admin" && pkg.maxListings !== null) {
       const [countRow] = await dbQuery<RowDataPacket[]>(
         "SELECT COUNT(*) AS cnt FROM listings WHERE seller_id = ? AND status IN ('approved', 'pending')",
@@ -145,7 +154,7 @@ export async function POST(req: Request) {
       if (currentCount >= pkg.maxListings) {
         return NextResponse.json(
           {
-            error: `Your ${pkg.name} package allows up to ${pkg.maxListings} listing${pkg.maxListings === 1 ? "" : "s"}. Upgrade to Featured or Premium to add more.`,
+            error: `Your ${pkg.name} package allows up to ${pkg.maxListings} listing${pkg.maxListings === 1 ? "" : "s"} and ${pkg.maxImages} photo${pkg.maxImages === 1 ? "" : "s"}. Upgrade to Pro Seller or Business Elite to add more.`,
             code: "PACKAGE_LIMIT_REACHED",
           },
           { status: 403 }
