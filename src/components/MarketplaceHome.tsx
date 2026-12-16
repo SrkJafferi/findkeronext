@@ -111,6 +111,8 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
   const [limit, setLimit] = useState(16);
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterLoading, setNewsletterLoading] = useState(false);
+  const [newsletterError, setNewsletterError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [noTransition, setNoTransition] = useState(false);
@@ -126,6 +128,32 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3000);
+  }
+
+  async function handleNewsletterSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const email = newsletterEmail.trim();
+    if (!email) return;
+    setNewsletterLoading(true);
+    setNewsletterError(null);
+    try {
+      const res = await fetch("/api/newsletter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setNewsletterError(json.error || "Could not subscribe. Please try again.");
+        return;
+      }
+      setNewsletterEmail("");
+      showToast(json.message || "Thanks! You're subscribed for weekly FindKero deals.");
+    } catch {
+      setNewsletterError("Could not subscribe. Please check your connection.");
+    } finally {
+      setNewsletterLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -1257,30 +1285,32 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
 
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-5 sm:p-6">
               <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!newsletterEmail.trim()) return;
-                  setNewsletterEmail("");
-                  showToast("Thanks! You're subscribed for weekly FindKero deals.");
-                }}
+                onSubmit={handleNewsletterSubmit}
                 className="flex flex-col sm:flex-row gap-2.5 bg-white rounded-xl p-1.5"
               >
                 <input
                   type="email"
                   required
                   value={newsletterEmail}
-                  onChange={(e) => setNewsletterEmail(e.target.value)}
+                  onChange={(e) => {
+                    setNewsletterEmail(e.target.value);
+                    if (newsletterError) setNewsletterError(null);
+                  }}
                   placeholder="Enter your email address"
                   aria-label="Email address"
                   className="flex-1 px-3.5 py-3 text-sm text-[#0f1d36] bg-transparent outline-none placeholder:text-[#6c7791]"
                 />
                 <button
                   type="submit"
-                  className="bg-[#0f8a5f] hover:bg-[#0a6b49] text-white font-bold text-sm px-6 py-3 rounded-lg transition cursor-pointer shrink-0"
+                  disabled={newsletterLoading}
+                  className="bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white font-bold text-sm px-6 py-3 rounded-lg transition cursor-pointer shrink-0"
                 >
-                  Subscribe
+                  {newsletterLoading ? "Subscribing…" : "Subscribe"}
                 </button>
               </form>
+              {newsletterError && (
+                <p className="text-xs font-semibold text-[#ffd5d0] mt-2">{newsletterError}</p>
+              )}
               <p className="text-xs text-white/70 mt-3">
                 Join buyers &amp; sellers across Karachi, Lahore, Islamabad, and 5 more cities.
               </p>
@@ -1371,6 +1401,20 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
 
           <div className="border-t border-white/10 mt-10 pt-6 flex flex-wrap justify-between gap-4 text-xs text-white/55">
             <span>© 2026 FindKero.com. All rights reserved.</span>
+            <span className="flex flex-wrap items-center gap-4">
+              <Link href="/about" className="hover:text-white">
+                About
+              </Link>
+              <Link href="/contact" className="hover:text-white">
+                Contact
+              </Link>
+              <Link href="/terms" className="hover:text-white">
+                Terms of Use
+              </Link>
+              <Link href="/privacy" className="hover:text-white">
+                Privacy Policy
+              </Link>
+            </span>
             <span className="flex items-center gap-1">
               <Star className="w-3.5 h-3.5 text-[#ffb627]" />
               Built for Pakistan&apos;s local commerce

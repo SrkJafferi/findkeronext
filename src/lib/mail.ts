@@ -7,11 +7,11 @@ interface SendEmailInput {
 
 export async function sendEmail({ to, subject, html, text }: SendEmailInput): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
-  const fromEmail = process.env.RESEND_FROM_EMAIL || process.env.SMTP_FROM_EMAIL;
+  const fromEmail = process.env.RESEND_FROM_EMAIL;
   if (!apiKey || !fromEmail) {
     return false;
   }
-  const fromName = process.env.SMTP_FROM_NAME?.trim();
+  const fromName = process.env.RESEND_FROM_NAME?.trim();
   const from = fromName ? `${fromName} <${fromEmail}>` : fromEmail;
 
   try {

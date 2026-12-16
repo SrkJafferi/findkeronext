@@ -1445,6 +1445,19 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: "011_newsletter_subscribers",
+    run: async (conn) => {
+      await conn.query(`
+        CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+          id CHAR(36) NOT NULL PRIMARY KEY,
+          email VARCHAR(190) NOT NULL UNIQUE,
+          is_active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {

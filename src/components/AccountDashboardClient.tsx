@@ -29,6 +29,7 @@ import {
   Store,
   Trash2,
   Upload,
+  User,
   X,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
@@ -188,21 +189,30 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<
-    "listings" | "store" | "leads" | "contacted" | "saved" | "packages" | "analytics"
+    | "listings"
+    | "store"
+    | "leads"
+    | "contacted"
+    | "saved"
+    | "packages"
+    | "analytics"
+    | "profile"
   >(
     initialTabParam === "packages"
       ? "packages"
       : initialTabParam === "saved"
         ? "saved"
-        : initialTabParam === "store" && initialUser.role !== "buyer"
-          ? "store"
-          : initialTabParam === "leads" && initialUser.role !== "buyer"
-            ? "leads"
-            : initialTabParam === "contacted"
-              ? "contacted"
-              : initialUser.role === "buyer"
+        : initialTabParam === "profile"
+          ? "profile"
+          : initialTabParam === "store" && initialUser.role !== "buyer"
+            ? "store"
+            : initialTabParam === "leads" && initialUser.role !== "buyer"
+              ? "leads"
+              : initialTabParam === "contacted"
                 ? "contacted"
-                : "listings"
+                : initialUser.role === "buyer"
+                  ? "contacted"
+                  : "listings"
   );
 
   // Store profile state
@@ -274,6 +284,18 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   // Seller activation state
   const [bizNameInput, setBizNameInput] = useState("");
   const [activatingSeller, setActivatingSeller] = useState(false);
+
+  // Profile & password state
+  const [profileName, setProfileName] = useState(initialUser.name);
+  const [profilePhone, setProfilePhone] = useState(initialUser.phone);
+  const [profileCity, setProfileCity] = useState(initialUser.city);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -621,6 +643,71 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
     }
   }
 
+  async function handleProfileSave(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileSaving(true);
+    setProfileError(null);
+    try {
+      const res = await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: profileName,
+          phone: profilePhone,
+          city: profileCity,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setProfileError(json.error || "Could not update profile.");
+        return;
+      }
+      setUser((prev) => ({
+        ...prev,
+        name: profileName.trim(),
+        phone: profilePhone.trim(),
+        city: profileCity.trim(),
+      }));
+      showToast(json.message || "Profile updated successfully.");
+      await loadOverview();
+      router.refresh();
+    } catch {
+      setProfileError("Network error while saving profile.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  async function handlePasswordChange(e: React.FormEvent) {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New password and confirm password do not match.");
+      return;
+    }
+    setPasswordSaving(true);
+    setPasswordError(null);
+    try {
+      const res = await fetch("/api/account/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPasswordError(json.error || "Could not change password.");
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      showToast(json.message || "Password updated.");
+    } catch {
+      setPasswordError("Network error while changing password.");
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
+
   function openPromote(listingId: string, listingTitle: string, addonId: AddonId) {
     setPromoteTarget({ listingId, listingTitle, addonId });
     setPromoPayMethod(PAYMENT_ACCOUNTS[0].bankName);
@@ -889,6 +976,17 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               Lead Analytics
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setTab("profile")}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+              tab === "profile" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
+            }`}
+          >
+            <User className="w-4 h-4" />
+            Profile &amp; Security
+          </button>
         </div>
 
         {loading ? (
@@ -1238,6 +1336,165 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
                     </b>
                   </div>
                 </aside>
+              </div>
+            )}
+
+            {/* PROFILE & SECURITY */}
+            {tab === "profile" && (
+              <div className="grid lg:grid-cols-2 gap-6 items-start">
+                <form
+                  onSubmit={handleProfileSave}
+                  className="bg-white border border-[#e6e8ee] rounded-3xl p-6 sm:p-8 space-y-4"
+                >
+                  <div>
+                    <h2 className="font-display text-xl font-extrabold text-[#0f1d36]">
+                      Profile Details
+                    </h2>
+                    <p className="text-sm text-[#6c7791] mt-0.5">
+                      Update your personal contact information.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Full Name *
+                    </label>
+                    <input
+                      required
+                      maxLength={120}
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Email Address
+                    </label>
+                    <input
+                      disabled
+                      value={user.email}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-[#f7f8fb] text-[#6c7791] outline-none"
+                    />
+                    <p className="text-[11px] text-[#6c7791] mt-1">
+                      Email address cannot be changed from here.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Mobile Number *
+                    </label>
+                    <input
+                      required
+                      maxLength={25}
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="03XX-XXXXXXX"
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">City *</label>
+                    <select
+                      required
+                      value={profileCity}
+                      onChange={(e) => setProfileCity(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm bg-white outline-none focus:border-[#0f8a5f]"
+                    >
+                      {profileCity && !CITIES.some((c) => c.name === profileCity) && (
+                        <option value={profileCity}>{profileCity}</option>
+                      )}
+                      {CITIES.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {profileError && (
+                    <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                      {profileError}
+                    </div>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={profileSaving}
+                      className="px-6 py-2.5 rounded-xl bg-[#0f8a5f] hover:bg-[#0a6b49] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+                    >
+                      {profileSaving ? "Saving…" : "Save Profile"}
+                    </button>
+                  </div>
+                </form>
+
+                <form
+                  onSubmit={handlePasswordChange}
+                  className="bg-white border border-[#e6e8ee] rounded-3xl p-6 sm:p-8 space-y-4"
+                >
+                  <div>
+                    <h2 className="font-display text-xl font-extrabold text-[#0f1d36]">
+                      Change Password
+                    </h2>
+                    <p className="text-sm text-[#6c7791] mt-0.5">
+                      Use at least 8 characters. Other devices will be signed out.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Current Password *
+                    </label>
+                    <input
+                      required
+                      type="password"
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      New Password *
+                    </label>
+                    <input
+                      required
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#3b4863] mb-1">
+                      Confirm New Password *
+                    </label>
+                    <input
+                      required
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-[#0f8a5f]"
+                    />
+                  </div>
+                  {passwordError && (
+                    <div className="bg-[#fdecea] text-[#d92d20] text-xs font-semibold p-3 rounded-xl">
+                      {passwordError}
+                    </div>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={passwordSaving}
+                      className="px-6 py-2.5 rounded-xl bg-[#0b1a33] hover:bg-[#13264a] disabled:opacity-60 text-white text-sm font-bold cursor-pointer"
+                    >
+                      {passwordSaving ? "Updating…" : "Update Password"}
+                    </button>
+                  </div>
+                </form>
               </div>
             )}
 
