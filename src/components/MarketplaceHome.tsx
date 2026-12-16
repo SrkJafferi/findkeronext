@@ -27,6 +27,7 @@ import { AdBanner } from "@/components/AdBanner";
 import { FindKeroLogo } from "@/components/FindKeroLogo";
 import { ListingCard } from "@/components/ListingCard";
 import { Navbar } from "@/components/Navbar";
+import { ModernSelect } from "@/components/ModernSelect";
 import type { ActiveAd } from "@/lib/ads";
 import type { SessionUser } from "@/lib/auth";
 import {
@@ -394,19 +395,16 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
 
               <div className="flex items-center gap-2 px-3.5 sm:border-l border-t sm:border-t-0 border-[#e6e8ee] sm:w-48">
                 <MapPin className="w-5 h-5 text-[#6c7791] shrink-0" />
-                <select
+                <ModernSelect
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  aria-label="City"
-                  className="w-full py-3 text-[15px] bg-transparent outline-none font-medium"
-                >
-                  <option value="">All cities</option>
-                  {CITIES.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCity}
+                  ariaLabel="City"
+                  className="flex-1 min-w-0 py-3 text-[15px] font-medium text-[#0f1d36]"
+                  options={[
+                    { value: "", label: "All cities" },
+                    ...CITIES.map((c) => ({ value: c.name, label: c.name })),
+                  ]}
+                />
               </div>
 
               <button
@@ -757,17 +755,18 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
             ))}
           </div>
 
-          <select
+          <ModernSelect
             value={sort}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-            aria-label="Sort listings"
-            className="bg-white border border-[#e6e8ee] rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none"
-          >
-            <option value="recommended">Recommended (Package Rank)</option>
-            <option value="rating">Highest rated</option>
-            <option value="low">Price: low to high</option>
-            <option value="high">Price: high to low</option>
-          </select>
+            onChange={(v) => setSort(v as typeof sort)}
+            ariaLabel="Sort listings"
+            className="bg-white border border-[#e6e8ee] hover:border-[#c5cad6] rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#0f1d36] min-w-[230px] transition"
+            options={[
+              { value: "recommended", label: "Recommended (Package Rank)" },
+              { value: "rating", label: "Highest rated" },
+              { value: "low", label: "Price: low to high" },
+              { value: "high", label: "Price: high to low" },
+            ]}
+          />
 
           <button
             type="button"
@@ -816,15 +815,17 @@ export function MarketplaceHome({ initialListings, stats, user, footerAd }: Mark
               <label className="block text-xs font-semibold text-[#3b4863] mb-1.5">
                 Minimum Rating
               </label>
-              <select
+              <ModernSelect
                 value={minRating}
-                onChange={(e) => setMinRating(e.target.value)}
-                className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm outline-none focus:border-[#0f8a5f]"
-              >
-                <option value="0">Any rating</option>
-                <option value="4">4.0 and above</option>
-                <option value="4.5">4.5 and above</option>
-              </select>
+                onChange={setMinRating}
+                ariaLabel="Minimum rating"
+                className="w-full border border-[#e6e8ee] rounded-xl px-3 py-2 text-sm text-[#0f1d36]"
+                options={[
+                  { value: "0", label: "Any rating" },
+                  { value: "4", label: "4.0 and above" },
+                  { value: "4.5", label: "4.5 and above" },
+                ]}
+              />
             </div>
             <div className="flex flex-col gap-2">
               <label className="inline-flex items-center gap-2 text-sm font-semibold cursor-pointer">
