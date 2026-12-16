@@ -37,6 +37,7 @@ export interface PublicListing {
   spotlightUntil: string | null;
   isBoosted: boolean;
   isSpotlight: boolean;
+  isHomeSpotlight: boolean;
   createdAt: string;
 }
 
@@ -67,6 +68,7 @@ interface ListingRow extends RowDataPacket {
   is_sample: number;
   boost_until?: Date | string | null;
   spotlight_until?: Date | string | null;
+  home_spotlight?: number;
   created_at: Date | string;
   is_saved?: number;
   is_revealed?: number;
@@ -133,6 +135,7 @@ export function serializeListing(
     spotlightUntil,
     isBoosted,
     isSpotlight,
+    isHomeSpotlight: Boolean(row.home_spotlight),
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
   };
@@ -226,7 +229,7 @@ function buildListingOrderBy(
   q?: string
 ): { sql: string; params: unknown[] } {
   const promoFirst =
-    "(CASE WHEN (l.boost_until IS NOT NULL AND l.boost_until > NOW()) OR (l.spotlight_until IS NOT NULL AND l.spotlight_until > NOW()) THEN 0 ELSE 1 END) ASC, ";
+    "(CASE WHEN (l.boost_until IS NOT NULL AND l.boost_until > NOW()) OR (l.spotlight_until IS NOT NULL AND l.spotlight_until > NOW()) THEN 0 ELSE 1 END) ASC, l.home_spotlight DESC, ";
   const base =
     "CASE l.package_tier WHEN 'premium' THEN 3 WHEN 'featured' THEN 2 ELSE 1 END DESC, l.verified DESC, l.created_at DESC";
   if (sort === "newest") {

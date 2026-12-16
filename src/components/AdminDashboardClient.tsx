@@ -14,6 +14,8 @@ import {
   ListChecks,
   LogOut,
   Megaphone,
+  PanelLeftClose,
+  PanelLeftOpen,
   Package,
   Plus,
   Receipt,
@@ -218,6 +220,7 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [view, setView] = useState<
     | "overview"
     | "leads"
@@ -332,6 +335,10 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     };
   }, [fetchAdminOverview]);
 
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => !prev);
+  }
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -353,7 +360,12 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
 
   async function updateListing(
     id: string,
-    patch: { status?: string; verified?: boolean; packageTier?: PackageTier }
+    patch: {
+      status?: string;
+      verified?: boolean;
+      packageTier?: PackageTier;
+      homeSpotlight?: boolean;
+    }
   ) {
     const res = await fetch(`/api/admin/listings/${id}`, {
       method: "PATCH",
@@ -364,7 +376,14 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
       showToast("Listing updated");
       await loadData();
     } else {
-      showToast("Could not update listing");
+      let message = "Could not update listing";
+      try {
+        const json = await res.json();
+        if (json?.error) message = json.error;
+      } catch {
+        // ignore parse error
+      }
+      showToast(message);
     }
   }
 
@@ -750,6 +769,11 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
     [data]
   );
 
+  const homeSpotlightCount = useMemo(
+    () => (data?.listings ?? []).filter((l) => l.isHomeSpotlight && l.status === "approved").length,
+    [data]
+  );
+
   const filteredListings = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
     return (data?.listings ?? []).filter((l) => {
@@ -1090,39 +1114,69 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
   }
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-[260px_1fr] bg-[#f4f6fa]">
+    <div
+      className={`min-h-screen grid bg-[#f4f6fa] transition-all duration-200 ${
+        sidebarCollapsed ? "lg:grid-cols-[76px_1fr]" : "lg:grid-cols-[260px_1fr]"
+      }`}
+    >
       {/* SIDEBAR */}
-      <aside className="bg-[#0b1a33] text-white p-5 flex flex-col gap-2 lg:sticky lg:top-0 lg:h-screen">
-        <div className="px-2 mb-5">
-          <FindKeroLogo variant="dark" badge="ADMIN" />
+      <aside
+        className={`relative bg-[#0b1a33] text-white flex flex-col gap-2 lg:sticky lg:top-0 lg:h-screen transition-all duration-200 ${
+          sidebarCollapsed
+            ? "p-3 lg:[&_.admin-label]:hidden lg:[&_.admin-badge]:hidden lg:[&_.admin-user]:hidden lg:[&_.admin-nav-item]:justify-center lg:[&_.admin-nav-item]:px-2"
+            : "p-5"
+        }`}
+      >
+        <div className={`flex items-center mb-5 ${sidebarCollapsed ? "lg:justify-center px-0" : "px-2"}`}>
+          <span className={sidebarCollapsed ? "lg:hidden" : ""}>
+            <FindKeroLogo variant="dark" badge="ADMIN" />
+          </span>
+          {sidebarCollapsed && (
+            <span className="hidden lg:grid w-10 h-10 rounded-xl bg-[#3fd69a]/15 text-[#3fd69a] place-items-center">
+              <ShieldCheck className="w-5 h-5" />
+            </span>
+          )}
         </div>
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className="hidden lg:grid absolute -right-3 top-[92px] z-20 w-8 h-8 rounded-full bg-white text-[#0b1a33] border border-[#e6e8ee] shadow-md place-items-center hover:border-[#0f8a5f] cursor-pointer transition"
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="w-4 h-4" />
+          ) : (
+            <PanelLeftClose className="w-4 h-4" />
+          )}
+        </button>
 
         <button
           type="button"
           onClick={() => setView("overview")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "overview"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <LayoutDashboard className="w-4 h-4" />
-          Overview
+          <LayoutDashboard className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Overview</span>
         </button>
 
         <button
           type="button"
           onClick={() => setView("leads")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "leads"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Activity className="w-4 h-4" />
-          Buyer–Seller Leads
+          <Activity className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Buyer–Seller Leads</span>
           {newLeadsCount > 0 && (
-            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+            <span className="admin-badge ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {newLeadsCount}
             </span>
           )}
@@ -1131,16 +1185,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("listings")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "listings"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <ListChecks className="w-4 h-4" />
-          Listings
+          <ListChecks className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Listings</span>
           {pendingListings.length > 0 && (
-            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+            <span className="admin-badge ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {pendingListings.length}
             </span>
           )}
@@ -1149,16 +1203,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("reports")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "reports"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Flag className="w-4 h-4" />
-          Reported Listings
+          <Flag className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Reported Listings</span>
           {openReportsCount > 0 && (
-            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+            <span className="admin-badge ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {openReportsCount}
             </span>
           )}
@@ -1167,16 +1221,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("ads")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "ads"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Megaphone className="w-4 h-4" />
-          Advertisements
+          <Megaphone className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Advertisements</span>
           {(data?.ads ?? []).filter((ad) => ad.isActive).length > 0 && (
-            <span className="ml-auto text-[10px] font-bold text-white/45">
+            <span className="admin-badge ml-auto text-[10px] font-bold text-white/45">
               {(data?.ads ?? []).filter((ad) => ad.isActive).length} live
             </span>
           )}
@@ -1185,16 +1239,16 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("reviews")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "reviews"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Star className="w-4 h-4" />
-          Reviews
+          <Star className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Reviews</span>
           {pendingReviewsCount > 0 && (
-            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+            <span className="admin-badge ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {pendingReviewsCount}
             </span>
           )}
@@ -1203,29 +1257,29 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("revenue")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "revenue"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Receipt className="w-4 h-4" />
-          Revenue &amp; Invoices
+          <Receipt className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Revenue &amp; Invoices</span>
         </button>
 
         <button
           type="button"
           onClick={() => setView("users")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "users"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Users className="w-4 h-4" />
-          Users &amp; Packages
+          <Users className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Users &amp; Packages</span>
           {(pendingPkgCount + pendingAddonCount) > 0 && (
-            <span className="ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
+            <span className="admin-badge ml-auto bg-[#ffb627] text-[#0b1a33] text-[11px] font-extrabold px-2 py-0.5 rounded-full">
               {pendingPkgCount + pendingAddonCount}
             </span>
           )}
@@ -1234,39 +1288,40 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
         <button
           type="button"
           onClick={() => setView("taxonomy")}
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+          className={`admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
             view === "taxonomy"
               ? "bg-[#3fd69a]/15 text-[#3fd69a]"
               : "text-white/75 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Tags className="w-4 h-4" />
-          Categories &amp; Cities
-          <span className="ml-auto text-[10px] font-bold text-white/45">
-            {data?.categories.length ?? 0} / {data?.cities.length ?? 0}
+          <Tags className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">Categories &amp; Cities</span>
+          <span className="admin-badge ml-auto shrink-0 whitespace-nowrap text-[10px] font-bold text-white/45">
+            {data?.categories.length ?? 0}/{(data?.cities.length ?? 0)}
           </span>
         </button>
 
         <Link
           href="/"
-          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-white/75 hover:bg-white/8 hover:text-white transition"
+          className="admin-nav-item flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-white/75 hover:bg-white/8 hover:text-white transition"
         >
-          <ExternalLink className="w-4 h-4" />
-          View Live Marketplace
+          <ExternalLink className="w-4 h-4 shrink-0" />
+          <span className="admin-label whitespace-nowrap">View Live Marketplace</span>
         </Link>
 
         <div className="mt-auto pt-4 border-t border-white/10 text-xs text-white/60 space-y-2">
-          <div className="px-2">
+          <div className="px-2 admin-user">
             <b className="text-white block truncate">{user.email}</b>
             <span>Administrator</span>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-white/20 text-white/90 hover:bg-white/10 font-semibold cursor-pointer"
+            title="Sign out"
+            className="admin-nav-item w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-white/20 text-white/90 hover:bg-white/10 font-semibold cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
-            Sign out
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span className="admin-label whitespace-nowrap">Sign out</span>
           </button>
         </div>
       </aside>
@@ -1807,8 +1862,23 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                     Manage Listings
                   </h1>
                   <p className="text-sm text-[#6c7791]">
-                    Approve, verify, assign Basic / Featured / Premium tier, or remove listings.
+                    Approve, verify, assign Basic / Featured / Premium tier, choose Homepage Spotlight
+                    picks, or remove listings.
                   </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#ffb627]/40 bg-[#fff9ec] px-4 py-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#7a4a00]">
+                    <Star className="w-4 h-4 fill-[#ffb627] text-[#ffb627] shrink-0" />
+                    <span>
+                      Homepage Premium Spotlight:{" "}
+                      <b>
+                        {homeSpotlightCount} / 8
+                      </b>{" "}
+                      selected. Click the star on a listing to add or remove it from the homepage
+                      carousel.
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -1911,9 +1981,15 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                                 )}
                                 <div className="min-w-0">
                                   <b className="block text-[#0f1d36]">{l.title}</b>
-                                  <small className="text-xs text-[#6c7791]">
+                                  <small className="block text-xs text-[#6c7791]">
                                     {l.sellerBusinessName || l.sellerName} · {l.city} · {l.phone}
                                   </small>
+                                  {l.isHomeSpotlight && (
+                                    <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-extrabold uppercase tracking-wider text-[#b54708] bg-[#fff4e0] px-2 py-0.5 rounded-full">
+                                      <Star className="w-3 h-3 fill-[#ffb627] text-[#ffb627]" />
+                                      Homepage Spotlight
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </td>
@@ -1967,6 +2043,35 @@ export function AdminDashboardClient({ user }: { user: SessionUser }) {
                             </td>
                             <td className="py-3.5 px-4 text-right">
                               <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    (!l.isHomeSpotlight &&
+                                      (l.status !== "approved" || homeSpotlightCount >= 8)) ||
+                                    (l.status !== "approved" && !l.isHomeSpotlight)
+                                  }
+                                  onClick={() =>
+                                    updateListing(l.id, { homeSpotlight: !l.isHomeSpotlight })
+                                  }
+                                  title={
+                                    l.isHomeSpotlight
+                                      ? "Remove from Homepage Premium Spotlight"
+                                      : homeSpotlightCount >= 8
+                                        ? "Homepage Spotlight is full (8 / 8). Remove one first."
+                                        : "Add to Homepage Premium Spotlight"
+                                  }
+                                  className={`w-8 h-8 rounded-lg border grid place-items-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                                    l.isHomeSpotlight
+                                      ? "border-[#ffb627] bg-[#fff4e0] text-[#b54708]"
+                                      : "border-[#e6e8ee] text-[#b54708] hover:bg-[#fff4e0]"
+                                  }`}
+                                >
+                                  <Star
+                                    className={`w-4 h-4 ${
+                                      l.isHomeSpotlight ? "fill-[#ffb627] text-[#ffb627]" : ""
+                                    }`}
+                                  />
+                                </button>
                                 {l.status !== "approved" && (
                                   <button
                                     type="button"

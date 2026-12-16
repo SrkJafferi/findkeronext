@@ -117,6 +117,28 @@ export async function PATCH(
       updates.push("package_tier = ?");
       params.push(body.packageTier);
     }
+    if (typeof body.homeSpotlight === "boolean") {
+      if (body.homeSpotlight) {
+        if (existing.status !== "approved") {
+          return NextResponse.json(
+            { error: "Only approved listings can be added to Homepage Spotlight." },
+            { status: 400 }
+          );
+        }
+        const countRows = await dbQuery<(RowDataPacket & { cnt: number | string })[]>(
+          "SELECT COUNT(*) AS cnt FROM listings WHERE home_spotlight = 1 AND status = 'approved' AND id <> ?",
+          [id]
+        );
+        if (Number(countRows[0]?.cnt ?? 0) >= 8) {
+          return NextResponse.json(
+            { error: "Homepage Premium Spotlight allows up to 8 listings. Remove one before adding another." },
+            { status: 409 }
+          );
+        }
+      }
+      updates.push("home_spotlight = ?");
+      params.push(body.homeSpotlight ? 1 : 0);
+    }
 
     if (updates.length === 0) {
       return NextResponse.json({ error: "No valid fields to update." }, { status: 400 });

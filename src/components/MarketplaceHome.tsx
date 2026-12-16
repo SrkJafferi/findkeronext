@@ -239,7 +239,7 @@ export function MarketplaceHome({
   }
 
   const spotlightListings = useMemo(
-    () => initialListings.filter((l) => l.packageTier === "premium" || l.isSpotlight).slice(0, 8),
+    () => initialListings.filter((l) => l.isHomeSpotlight).slice(0, 8),
     [initialListings]
   );
 

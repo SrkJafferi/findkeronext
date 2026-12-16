@@ -21,6 +21,8 @@ import {
   MessageSquareText,
   Package,
   PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   Phone,
   Plus,
   Receipt,
@@ -196,6 +198,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const [user, setUser] = useState<SessionUser>(initialUser);
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [tab, setTab] = useState<
     | "listings"
     | "store"
@@ -311,6 +314,10 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   function showToast(msg: string) {
     setToast(msg);
     setTimeout(() => setToast((p) => (p === msg ? null : p)), 3200);
+  }
+
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => !prev);
   }
 
   const fetchOverview = useCallback(async (): Promise<OverviewResponse | null> => {
@@ -843,12 +850,114 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
   const selectedPromoteListing =
     liveListings.find((listing) => listing.id === promoteSelectId) ?? liveListings[0];
   const activePromoteAddon = promoteTarget ? getAddon(promoteTarget.addonId) ?? null : null;
+  const accountNavItems: Array<{
+    id: typeof tab;
+    label: string;
+    icon: typeof Store;
+    show: boolean;
+  }> = [
+    {
+      id: "listings",
+      label: `My Listings (${data?.myListings.length ?? 0})`,
+      icon: Store,
+      show: user.role !== "buyer",
+    },
+    { id: "store", label: "Store Profile", icon: Store, show: user.role !== "buyer" },
+    {
+      id: "contacted",
+      label: `Contacted Sellers (${data?.contactedListings.length ?? 0})`,
+      icon: Phone,
+      show: true,
+    },
+    {
+      id: "leads",
+      label: `Buyer Inquiries & Offers (${data?.sellerLeads?.length ?? 0})`,
+      icon: HandCoins,
+      show: user.role !== "buyer",
+    },
+    {
+      id: "saved",
+      label: `Saved (${data?.savedListings.length ?? 0})`,
+      icon: Heart,
+      show: true,
+    },
+    {
+      id: "packages",
+      label: user.role === "buyer" ? "Become a Seller" : "Packages",
+      icon: Package,
+      show: true,
+    },
+    { id: "analytics", label: "Lead Analytics", icon: BarChart3, show: user.role !== "buyer" },
+    { id: "profile", label: "Profile & Security", icon: User, show: true },
+  ];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f6fa]">
       <Navbar user={user} />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 w-full flex-1">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 w-full flex-1 flex flex-col lg:flex-row lg:items-start gap-6">
+        {/* COLLAPSIBLE ACCOUNT SIDEBAR */}
+        <aside
+          className={`relative bg-white border border-[#e6e8ee] rounded-3xl p-3 lg:sticky lg:top-24 w-full lg:shrink-0 transition-all duration-200 ${
+            sidebarCollapsed
+              ? "lg:w-[76px] lg:[&_.acct-label]:hidden lg:[&_.acct-nav-item]:justify-center lg:[&_.acct-nav-item]:px-2.5 lg:[&_.acct-nav-item]:gap-0"
+              : "lg:w-[250px]"
+          }`}
+        >
+          <div
+            className={`hidden lg:flex items-center mb-3 ${
+              sidebarCollapsed ? "justify-center" : "px-1.5"
+            }`}
+          >
+            {!sidebarCollapsed ? (
+              <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#6c7791]">
+                My Account
+              </span>
+            ) : (
+              <span className="w-10 h-10 rounded-xl bg-[#f4f6fa] text-[#0f1d36] grid place-items-center">
+                <User className="w-5 h-5" />
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="hidden lg:grid absolute -right-3 top-[64px] z-20 w-8 h-8 rounded-full bg-white text-[#0f1d36] border border-[#e6e8ee] shadow-md place-items-center hover:border-[#0f8a5f] cursor-pointer transition"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+          <nav className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible">
+            {accountNavItems
+              .filter((item) => item.show)
+              .map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    title={item.label}
+                    className={`acct-nav-item inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+                      tab === item.id
+                        ? "bg-[#0b1a33] text-white"
+                        : "text-[#3b4863] hover:bg-[#f7f8fb]"
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="acct-label">{item.label}</span>
+                  </button>
+                );
+              })}
+          </nav>
+        </aside>
+
+        <main className="min-w-0 flex-1 w-full">
         {/* Account Header Banner */}
         <div className="bg-white border border-[#e6e8ee] rounded-3xl p-6 sm:p-8 mb-6 flex flex-wrap items-center justify-between gap-6">
           <div>
@@ -924,105 +1033,6 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
               </Link>
             )}
           </div>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-1.5 bg-white border border-[#e6e8ee] rounded-2xl p-1.5 mb-6 w-fit">
-          {user.role !== "buyer" && (
-            <button
-              type="button"
-              onClick={() => setTab("listings")}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                tab === "listings" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-              }`}
-            >
-              <Store className="w-4 h-4" />
-              My Listings ({data?.myListings.length ?? 0})
-            </button>
-          )}
-
-          {user.role !== "buyer" && (
-            <button
-              type="button"
-              onClick={() => setTab("store")}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                tab === "store" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-              }`}
-            >
-              <Store className="w-4 h-4" />
-              Store Profile
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setTab("contacted")}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-              tab === "contacted" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-            }`}
-          >
-            <Phone className="w-4 h-4" />
-            Contacted Sellers ({data?.contactedListings.length ?? 0})
-          </button>
-
-          {user.role !== "buyer" && (
-            <button
-              type="button"
-              onClick={() => setTab("leads")}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                tab === "leads" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-              }`}
-            >
-              <HandCoins className="w-4 h-4" />
-              Buyer Inquiries &amp; Offers ({data?.sellerLeads?.length ?? 0})
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setTab("saved")}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-              tab === "saved" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-            }`}
-          >
-            <Heart className="w-4 h-4" />
-            Saved ({data?.savedListings.length ?? 0})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab("packages")}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-              tab === "packages" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-            }`}
-          >
-            <Package className="w-4 h-4" />
-            {user.role === "buyer" ? "Become a Seller" : "Packages"}
-          </button>
-
-          {user.role !== "buyer" && (
-            <button
-              type="button"
-              onClick={() => setTab("analytics")}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                tab === "analytics" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-              }`}
-            >
-              <BarChart3 className="w-4 h-4" />
-              Lead Analytics
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setTab("profile")}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-              tab === "profile" ? "bg-[#0b1a33] text-white" : "text-[#3b4863] hover:bg-[#f7f8fb]"
-            }`}
-          >
-            <User className="w-4 h-4" />
-            Profile &amp; Security
-          </button>
         </div>
 
         {loading ? (
@@ -2484,6 +2494,7 @@ export function AccountDashboardClient({ initialUser }: { initialUser: SessionUs
           </>
         )}
       </main>
+      </div>
 
       {/* ADD / EDIT LISTING MODAL */}
       {editorOpen && (

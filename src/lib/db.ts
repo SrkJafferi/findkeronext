@@ -1687,6 +1687,44 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: "015_homepage_spotlight_curation",
+    run: async (conn) => {
+      await conn.query(
+        "ALTER TABLE listings ADD COLUMN IF NOT EXISTS home_spotlight TINYINT(1) NOT NULL DEFAULT 0 AFTER spotlight_until"
+      );
+      const [spotlightIdx] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = 'listings' AND index_name = 'idx_listings_home_spotlight'
+         LIMIT 1`
+      );
+      if (spotlightIdx.length === 0) {
+        await conn.query(
+          "ALTER TABLE listings ADD KEY idx_listings_home_spotlight (home_spotlight, status)"
+        );
+      }
+      const [curated] = await conn.query<RowDataPacket[]>(
+        "SELECT id FROM listings WHERE home_spotlight = 1 LIMIT 1"
+      );
+      if (curated.length === 0) {
+        await conn.query(
+          `UPDATE listings SET home_spotlight = 1
+           WHERE id IN (
+             SELECT id FROM (
+               SELECT l.id FROM listings l
+               WHERE l.status = 'approved'
+               ORDER BY
+                 CASE WHEN l.spotlight_until IS NOT NULL AND l.spotlight_until > NOW() THEN 0 ELSE 1 END ASC,
+                 CASE l.package_tier WHEN 'premium' THEN 3 WHEN 'featured' THEN 2 ELSE 1 END DESC,
+                 l.verified DESC,
+                 l.created_at DESC
+               LIMIT 8
+             ) AS selected
+           )`
+        );
+      }
+    },
+  },
 ];
 
 async function runMigrations(): Promise<void> {
